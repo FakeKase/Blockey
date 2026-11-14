@@ -82,4 +82,67 @@ enum PlanCopy {
     static func placeAllReason(isToday: Bool, dayPhrase: String) -> String {
         isToday ? "Nothing fits in the time you have left." : "Nothing fits \(on(dayPhrase))."
     }
+
+    // MARK: New block (Today-first UI spec, section 5)
+
+    /// A clock time the way every New block string shows it ("2:30 PM"). One place, so the
+    /// button, the banner and the conflict line cannot disagree.
+    static func timeText(_ date: Date) -> String {
+        date.formatted(date: .omitted, time: .shortened)
+    }
+
+    /// Above the bottom bar when no 15 minute gap is left. `dayPhrase` is "today", "tomorrow" or
+    /// a weekday name, as everywhere else in this file.
+    static func noFreeTime(dayPhrase: String) -> String {
+        dayPhrase == "today" ? "No free time left today." : "No free time \(on(dayPhrase))."
+    }
+
+    /// The bar on a day that has passed.
+    static let dayHasPassed = "This day has passed."
+
+    /// The success banner: `Added “Gym” at 2:30 PM`, or `Added “Gym” for Thursday at 2:30 PM`
+    /// off today. The title is shown as stored (already trimmed by the composer).
+    static func added(title: String, start: Date, dayPhrase: String) -> String {
+        let quoted = "\u{201C}\(title)\u{201D}"
+        let when = dayPhrase == "today" ? "at \(timeText(start))" : "for \(dayPhrase) at \(timeText(start))"
+        return "Added \(quoted) \(when)"
+    }
+
+    /// Inline in the sheet when a meeting arrived while the user typed. With a later fit the
+    /// button then offers that time; without one the button is disabled.
+    static func conflict(nextFit: Date?, dayPhrase: String) -> String {
+        if let nextFit {
+            return "That time is no longer free. The next free time is \(timeText(nextFit))."
+        }
+        return "That time is no longer free, and nothing else fits \(on(dayPhrase))."
+    }
+
+    /// The sheet's primary button.
+    static func addBlockButton(start: Date) -> String { "Add block at \(timeText(start))" }
+
+    /// Shown when some length chip is disabled. `minutes` is what is free there.
+    static func fitNote(availableMinutes minutes: Int) -> String {
+        "Only \(SuggestionChipText.duration(minutes)) free here."
+    }
+
+    /// Shown once, in place of the fit note, after a suggestion's length was cut to the free time.
+    static func shortened(to minutes: Int) -> String {
+        "Shortened to \(SuggestionChipText.duration(minutes)) to fit the free time."
+    }
+
+    /// The chip that restores the last block's category and length: `Same as last: Focus, 1h`.
+    static func sameAsLast(categoryName: String, minutes: Int) -> String {
+        "Same as last: \(categoryName), \(SuggestionChipText.duration(minutes))"
+    }
+
+    /// The warning banner for a tap that did not open the sheet. Nil for a tap on a meeting or a
+    /// block: that is silent, no banner and no haptic.
+    static func tapWarning(for rejection: DaySchedule.TapRejection) -> String? {
+        switch rejection {
+        case .busy: nil
+        case .tooShort: "That gap is under 15 minutes. Tap a longer one."
+        case .passed: "That time has passed. Tap a later time."
+        case .outsideHours: "That is outside your planning hours. You can change them in Settings."
+        }
+    }
 }

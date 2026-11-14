@@ -213,6 +213,19 @@ enum StampOutcome: Equatable {
     case stale(StampPreview)
 }
 
+/// What adding one block did.
+enum AddBlockOutcome: Equatable {
+    case written(Block)
+    /// The range overlaps something that is busy now. Nothing was written. `nextFit` is the
+    /// nearest later slot of the same length, or nil when none is left on the day.
+    case conflict(nextFit: TimeRange?)
+}
+
+enum AddBlockError: LocalizedError {
+    case noLongerFree
+    var errorDescription: String? { "That time is no longer free." }
+}
+
 /// What filling the day did.
 struct FillResult: Equatable {
     /// A block written, with the task it was made from, as that task was when it was deleted.
@@ -669,18 +682,46 @@ struct DayPlanner {
         return PlaceResult(created: block, deletedTask: snapshot)
     }
 
-    /// The `+` New block button: one block, written and counted here so every add path records
-    /// the day in the same place. Throws, having recorded nothing, if the calendar refuses.
+    /// The New block sheet's "Add block": one block, written and counted here so every add path
+    /// records the day in the same place.
+    ///
+    /// The day is read fresh first, because a meeting may have arrived while the user typed.
+    /// Fixed events always win: if `range` now overlaps anything busy, **nothing is written** and
+    /// the outcome carries the nearest later fit for the same length, so the sheet can offer it.
+    /// Throws, having recorded nothing, if the calendar refuses the write.
     @discardableResult
-    func addBlock(title: String, range: TimeRange, categorySlug: String?,
-                  inputs: DayPlanInputs) throws -> Block {
+    func addBlockIfFree(title: String, range: TimeRange, categorySlug: String?,
+                        inputs: DayPlanInputs) throws -> AddBlockOutcome {
+        let busy = writer.contents(for: inputs.date,
+                                   ignoring: inputs.hiddenCalendarIDs,
+                                   calendar: inputs.calendar).busy
+        if busy.contains(where: { $0.overlaps(range) }) {
+            // From the chosen start on, so the offer is the next time after the one that was
+            // lost, not an earlier gap the user already scrolled past.
+            let gaps = DaySchedule.gaps(busy: busy, within: inputs.plannableWindow,
+                                        minimumDuration: range.duration)
+            return .conflict(nextFit: DaySchedule.firstFit(duration: range.duration, in: gaps,
+                                                           notBefore: range.start))
+        }
         let block = try writer.createBlock(title: title,
                                            range: range,
                                            categorySlug: categorySlug,
                                            sourceTaskID: nil,
                                            alarmMinutesBefore: inputs.alarmMinutesBefore)
         recordActivity(ifWritten: 1, inputs: inputs)
-        return block
+        return .written(block)
+    }
+
+    /// Throwing form of `addBlockIfFree`, for the call site that predates the outcome (the
+    /// toolbar button, until the Today-first UI removes it). A conflict becomes an error with a
+    /// safe message instead of an overlapping write. Delete this with that button.
+    @discardableResult
+    func addBlock(title: String, range: TimeRange, categorySlug: String?,
+                  inputs: DayPlanInputs) throws -> Block {
+        switch try addBlockIfFree(title: title, range: range, categorySlug: categorySlug, inputs: inputs) {
+        case .written(let block): return block
+        case .conflict: throw AddBlockError.noLongerFree
+        }
     }
 
     /// Counts today toward the streak (issue #7), but only when a block was actually written.

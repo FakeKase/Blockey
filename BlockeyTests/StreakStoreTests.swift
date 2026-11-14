@@ -211,7 +211,7 @@ struct StreakStoreTests {
         #expect(try rows(rig.context).count == 1)
     }
 
-    @Test("The New block button records through the planner")
+    @Test("Adding a block records through the planner")
     func addBlock() throws {
         let rig = try makeRig()
         rig.writer.failCreateAtCalls = [0]
