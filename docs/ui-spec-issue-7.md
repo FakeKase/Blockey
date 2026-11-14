@@ -4,6 +4,8 @@ Caveat: `gh` was not available to me, so this follows the brief, not the issue t
 
 ## 1. Placement on Today
 
+**Superseded 2026-11-14 (owner request):** the streak label now sits in the navigation bar's leading slot (`TodayView.toolbarContent`), top left directly under the status bar clock, not beside `Today` in `dayHeader`. It still shows on today only and only when there is a streak to show. The title line is plain again. The text below describes the old placement; the symbol, copy and accessibility rules still apply unchanged. At accessibility sizes the label shrinks (`minimumScaleFactor 0.6`) instead of dropping to its own line.
+
 One inline label in `TodayView.dayHeader`, in the existing `VStack(alignment: .leading, spacing: 1)`. Change the first line, `Text("Today")`, into `HStack(alignment: .firstTextBaseline, spacing: 8) { Text("Today").font(.headline); streakLabel }`. The summary line below is untouched, and nothing goes near the action area, so "Add my Workday" is not crowded.
 
 - Shown only when `isToday`. Hidden when browsing other days (the streak is about today).

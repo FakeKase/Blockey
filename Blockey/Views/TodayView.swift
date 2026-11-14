@@ -363,21 +363,12 @@ struct TodayView: View {
 
     // MARK: Header
 
-    /// "Today" with the streak beside it, on today only. At accessibility sizes the streak drops
-    /// to its own line, the way the summary line already wraps.
-    @ViewBuilder
+    /// The day's name. The streak used to sit beside it; the owner moved it to the top left of the
+    /// navigation bar, directly under the status bar clock (see `toolbarContent`), so this line
+    /// is only the title again.
     private var titleLine: some View {
-        let title = Text(isToday ? "Today" : selectedDate.formatted(.dateTime.weekday(.wide)))
+        Text(isToday ? "Today" : selectedDate.formatted(.dateTime.weekday(.wide)))
             .font(.headline)
-        if isToday, let badge = streak.flatMap(StreakCopy.badge(for:)) {
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 1) { title; streakLabel(badge) }
-            } else {
-                HStack(alignment: .firstTextBaseline, spacing: 8) { title; streakLabel(badge) }
-            }
-        } else {
-            title
-        }
     }
 
     /// Not a button. Colour is never the only signal: the symbol and the words differ by state.
@@ -736,6 +727,23 @@ struct TodayView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+        // Top left, directly under the status bar clock. Today only, and only when there is a
+        // streak to show (`StreakCopy.badge` is nil for none or broken). Not a button, so it
+        // takes no tap target from the bar.
+        // The condition sits outside the item so a day with no streak adds no item at all, not an
+        // empty glass capsule (only a device can confirm the capsule is gone).
+        if isToday, let badge = streak.flatMap(StreakCopy.badge(for:)) {
+            ToolbarItem(placement: .topBarLeading) {
+                // A navigation bar shows a Label as its icon only. The words carry the state
+                // (colour is never the only signal), so ask for both.
+                streakLabel(badge).labelStyle(.titleAndIcon)
+                    // The bar sizes a leading item for an icon and truncates the words to an
+                    // ellipsis; let it take the width the text needs. At accessibility sizes
+                    // shrink instead, so a long label cannot push the trailing buttons off.
+                    .fixedSize(horizontal: true, vertical: true)
+                    .minimumScaleFactor(typeSize.isAccessibilitySize ? 0.6 : 1)
+            }
+        }
         // Beside More, in the slot the old `+` left. In the bar and not in a menu, so the count
         // is always visible and "never opened it" can be judged by the badge alone.
         ToolbarItem(placement: .topBarTrailing) {
