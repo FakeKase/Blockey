@@ -22,7 +22,7 @@ Every behaviour cited below was read in the source on this date, not taken from 
 | The armed flow: tap a task in the tray, `onArm` shrinks the tray to `.height(112)` (does not dismiss), the armed bar and "Tap to place" slots appear, tap a slot places it (`TodayView.swift:196-204, 782-792`). After a place, `disarm()` returns the tray to `.medium` and leaves it open. | read |
 | `plannableWindow` is the whole planning window on any day that is not today, **including past days** (`:77-80`). So today you can add blocks to yesterday. | read |
 | The composer (title field, suggestion chips, duration chips, category chips, New category) lives privately inside `InboxTray` (`:103-160, 171-359`). Draft state is `ComposerDraft` plus `ComposerSuggestionRow`, both pure and tested. Duration and category reset to 30 min and the default category every time the tray opens. Nothing remembers the last choice. | read, grep |
-| `DayPlanner.addBlock(title:range:categorySlug:inputs:)` already writes one block with no source task and records the day for the streak (`Planning/DayPlanner.swift:672-684`). The new sheet needs **no** planner change. | read |
+| `DayPlanner.addBlock(title:range:categorySlug:inputs:)` already writes one block with no source task and records the day for the streak (`Planning/DayPlanner.swift:672-684`). The write itself needs no new `BlockWriting` method. The re-check before writing does need planner code: see the architect fixes in section 10. | read |
 | `DaySchedule.firstFit` already takes `notBefore` (`Scheduling/DaySchedule.swift:63`). `DaySchedule.snap` and `gaps` exist. | read |
 | No usage counter exists, so nothing records whether the inbox is opened. | grep: no `analytics`, `telemetry`, `openCount` |
 
@@ -88,7 +88,7 @@ After a successful add: dismiss, `reload()`, banner `Added “Gym” at 2:30 PM`
 
 Nothing is pre-filled. The sheet still opens on the defaults (`30m`, default category). When a last-used pair exists, the suggestion row shows one extra chip first: `Same as last: Focus, 1h`. Tapping it sets category and length together, and still respects the fit clamp above. It is hidden when nothing matches, like the other chips, and never reserves space.
 
-Open design point for `architect`, not decided here: where "last used" comes from. Preferred: derive it from the Blockey calendar (the most recent past block's category token and duration), the way ADR 006 derives title suggestions. That needs no new setting and no backup field, and it survives the weekly reinstall. The alternative, a stored setting, needs a key and a Backup v2 field (ADR 005). Also unresolved: whether "last used" is per day, global, or per typed title (the title suggestions already know a title's usual category and length, so the per-title case may already be covered). Copy: the chip text above is a draft.
+**Decided (architect, 2026-11-14): derive it from calendar history, not a stored setting.** `blockHistory` samples are already loaded newest first with slug and minutes (`CalendarService.swift:218`, `BlockHistory.swift:36-42`, `InboxTray.swift:375`). One pure function in `Catalog/` returns the first sample that has a category. A sample whose URL was stripped in Calendar.app has no category and is skipped. It is global, not per day. Caveats: the source is the most recently *started* block, not the most recently created one (`BlockHistory.swift:59`); and the chip is hidden when the top title suggestion already gives the same category and length, since the per-title history covers that case. No new setting, no backup field, and it survives the weekly reinstall. Copy: the chip text above is a draft.
 
 Not in the sheet, deliberately (fewer decisions): start-time editing (drag the block, or open it), a "save for later" toggle that would feed the inbox, repeat, notes.
 
@@ -218,6 +218,8 @@ Spacing in the bar follows the token sweep (`design-tokens.md` section 2): 16pt 
 
 Warnings follow the existing banner rules: warning symbol, `inkPrimary` text, 7 second life, sticky under VoiceOver, no Undo.
 
+**Undo risk (architect).** Any new banner replaces the pending one, and a banner drops a pending Undo (`ui-spec-issue-3.md:180`). So a mis-tap warning shown after Fill day would remove Fill day's Undo. The engineer must not show the no-free-time warning or the added banner while an Undo banner is pending, or must keep that Undo alive. Pick one in the build and pin it with a test.
+
 ### 6.3 New block sheet
 
 | State | What shows |
@@ -264,9 +266,12 @@ Size key: S small (under 60 lines), M medium, L large. Estimates are mine, not m
 | `Views/InboxTray.swift` | Use `BlockComposerFields`. New empty body copy. Nothing else. Armed detent, Place all, banner copy untouched. | M |
 | `Scheduling/DaySchedule.swift` (**architect review**) | Two pure functions: resolve a tapped time against gaps (returns a start, the room to the end of the gap, or a reason: busy, too short, passed, outside hours), and fit a wanted length to available time. | S |
 | `Planning/PlanCopy.swift` (**architect review**) | Pure string functions for the new copy that takes numbers or days: no-free-time line, added-banner line, conflict line. Foundation only, like the rest of the file. | S |
-| `Planning/DayPlanner.swift` (**architect review**, comment only) | The doc comment on `addBlock` names "the `+` New block button" (line 672); it will be stale. No code change: `addBlock` already fits. | S |
+| `Planning/DayPlanner.swift` (**architect review**) | The doc comment on `addBlock` names "the `+` New block button" (line 672); it will be stale. **Code change (architect):** the re-check before writing (fresh `busy`, overlap means nothing is written) lives here, not in the view, following the `.written`/`.stale` outcome precedent at `DayPlanner.swift:210-213`. No new `BlockWriting` method. | S |
+| `Scheduling/DaySchedule.swift`: `plannableWindow` | **Architect:** the past-day rule is a pure `DaySchedule.plannableWindow(...)` with tests, replacing `TodayView.swift:77-80`. It feeds `planInputs` (`TodayView.swift:763`), so stamp, Fill day and Place all also respect it: a past day plans nothing. | S |
+| `Catalog/` last-used function | One pure function over `blockHistory` samples, section 1.5. Foundation only. | S |
 | `Calendar/` | **No change.** `EKEvent` stays where it is. The sheet reads the day through `calendars.contents(for:...)`, which `TodayView.reload()` already uses. | none |
 | `Models/`, SwiftData | **No change.** No new setting, so no backup field (CLAUDE.md gap 6 stays closed). | none |
+| `docs/adr/007-*.md` | **Addendum, not a new ADR.** ADR 007:126 and ADR 006:108 still cite the `+` button and will go stale; fix both when the `+` is removed. | S |
 
 **Tests that change or are new** (Swift Testing, dates built with `Calendar.current`):
 
@@ -299,3 +304,14 @@ Size key: S small (under 60 lines), M medium, L large. Estimates are mine, not m
 - **What the 112pt armed tray actually shows.** The tray's composer alone looks taller than 112pt, so I could not tell from code what is visible at that detent. I changed nothing about it.
 - **Contrast.** No new colour pair is introduced, so no new measurement. The ones I rely on are in `design-tokens.md` section 5, which are hand-computed with an unrun script (see its section 9).
 - **The estimates in section 7** are guesses from reading, not measured.
+
+## 10. Architect review (2026-11-14)
+
+Verdict: the layering is sound. `DaySchedule.swift` and `PlanCopy.swift` import only Foundation, so the proposed pure functions break no rule, and `addBlock` already writes a block with no source task (`DayPlanner.swift:675-683`). Fixed events still win: `busy` includes them (`Block.swift:135`), and snap-then-clamp matches `TimelineCanvas.swift:193-196`. Four fixes were folded into this spec:
+
+1. The re-check before writing belongs in `DayPlanner`, not the view (section 7).
+2. "Last used" derives from calendar history (section 1.5).
+3. The past-day rule is a pure `DaySchedule.plannableWindow`, and it also governs stamp, Fill day and Place all (section 7).
+4. A new warning or banner must not drop a pending Undo (section 6).
+
+Not verified: nothing was built or run, and gesture behaviour is unverified.
