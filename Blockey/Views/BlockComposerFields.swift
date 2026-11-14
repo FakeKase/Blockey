@@ -368,7 +368,7 @@ struct BlockComposerFields: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(text)
+        .accessibilityLabel(SpokenDuration.sameAsLast(categoryName: name, minutes: choice.minutes))
         .accessibilityHint("Suggestion. Sets the category and duration, not the title")
         .accessibilityAddTraits(matches ? [.isButton, .isSelected] : .isButton)
     }

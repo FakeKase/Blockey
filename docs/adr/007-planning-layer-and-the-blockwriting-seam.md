@@ -397,3 +397,18 @@ alone is one filter in `deleteAllBlocks` (`CalendarService.swift:434`) and the `
    on the simulator before this ADR is marked accepted. Consider extending the exercise to Fill-day
    undo and `leftAlone` (a recurrence rule set through EventKit on the simulator), the two
    real-service paths still unexercised.
+
+## Addendum, 2026-11-14: the `+` button is gone, and stamping refuses past days
+
+The list of single-store changes a view may still make cites `TodayView`'s `+` button
+(`Views/TodayView.swift:548`). That button was removed by the Today-first change. Adding a block
+now goes through `DayPlanner.addBlockIfFree`, so it is no longer an example of a view writing the
+calendar on its own. The other examples (delete, move and resize, the inbox's add and delete) are
+unchanged, though their line numbers have moved.
+
+Stamping, Start over and `replace(with:)` now refuse a day before the day it is now, by throwing
+`StampRefusal.dayHasPassed` before any fetch, clear or write. The non-throwing `stamp(_:inputs:openTasks:)`
+returns an empty `StampResult` with `dayHasPassed` set. The test is `DaySchedule.isPastDay`, the
+same one `plannableWindow` uses, applied to the later of `inputs.now` and the planner's `clock()`
+so that a sheet confirmed after midnight is caught. The planner no longer relies on `TodayView`
+hiding the button.

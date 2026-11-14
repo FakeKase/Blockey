@@ -142,11 +142,21 @@ enum DaySchedule {
                                 selectedDate: Date,
                                 now: Date,
                                 calendar: Calendar = .current) -> TimeRange {
-        let selected = calendar.startOfDay(for: selectedDate)
-        let today = calendar.startOfDay(for: now)
-        if selected < today { return TimeRange(start: window.start, end: window.start) }
-        guard selected == today else { return window }
+        if isPastDay(selectedDate, now: now, calendar: calendar) {
+            return TimeRange(start: window.start, end: window.start)
+        }
+        guard calendar.startOfDay(for: selectedDate) == calendar.startOfDay(for: now) else { return window }
         return TimeRange(start: Swift.max(window.start, now), end: window.end)
+    }
+
+    /// Whether `selectedDate` is a calendar day before the day `now` falls on. The one test for
+    /// "this day has passed": `plannableWindow` is built on it, and so is the stamping guard.
+    ///
+    /// It is a separate question from an empty `plannableWindow`, which today also becomes once
+    /// now is past the end of the window. That day is still open for stamping (the rows go to
+    /// the inbox), where a past day takes nothing.
+    static func isPastDay(_ selectedDate: Date, now: Date, calendar: Calendar = .current) -> Bool {
+        calendar.startOfDay(for: selectedDate) < calendar.startOfDay(for: now)
     }
 
     // MARK: Tapping free time

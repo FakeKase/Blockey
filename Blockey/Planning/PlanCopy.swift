@@ -100,6 +100,10 @@ enum PlanCopy {
     /// The bar on a day that has passed.
     static let dayHasPassed = "This day has passed."
 
+    /// Said when a plan was confirmed for a day that ended while the sheet was open (opened at
+    /// 23:58, confirmed after midnight). Nothing was written or deleted.
+    static let planDayHasPassed = "This day has passed, so nothing was added or changed."
+
     /// The success banner: `Added “Gym” at 2:30 PM`, or `Added “Gym” for Thursday at 2:30 PM`
     /// off today. The title is shown as stored (already trimmed by the composer).
     static func added(title: String, start: Date, dayPhrase: String) -> String {

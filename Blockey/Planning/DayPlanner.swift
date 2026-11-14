@@ -165,6 +165,10 @@ struct StampResult: Equatable {
     let cleared: ClearResult?
     /// How to undo this stamp. Built by `DayPlanner` from this result and the inputs.
     let undo: UndoRecord
+    /// The day had already passed, so the stamp refused: nothing was written, deleted, sent to
+    /// the inbox or counted toward the streak. Only the non-throwing `stamp(_:inputs:openTasks:)`
+    /// reports it this way; the throwing paths throw `StampRefusal.dayHasPassed`.
+    var dayHasPassed = false
 
     var toInbox: Int { unplaced.count + failures.count }
 
@@ -175,6 +179,7 @@ struct StampResult: Equatable {
     /// the user has to do about it, and the day (which they have just been looking at) is left
     /// out so the warning stays short.
     func message(day: String) -> PlanMessage {
+        if dayHasPassed { return PlanMessage(text: PlanCopy.planDayHasPassed, isWarning: true) }
         let count = created.count
         let lost = cleared?.lost ?? 0
         let blocks = count == 0 ? "No blocks added" : "Added \(count) block\(count == 1 ? "" : "s")"
@@ -211,6 +216,17 @@ enum StampOutcome: Equatable {
     /// The day no longer matches what was previewed. Nothing was written; this is the plan
     /// as it stands now.
     case stale(StampPreview)
+}
+
+/// Why a stamp was refused before it touched anything.
+///
+/// Thrown rather than added to `StampOutcome` so that the existing `catch` in each caller still
+/// stops the action; `errorDescription` is the sentence to show.
+enum StampRefusal: Error, Equatable, LocalizedError {
+    /// The day is before the day it is now. See `DaySchedule.isPastDay`.
+    case dayHasPassed
+
+    var errorDescription: String? { PlanCopy.planDayHasPassed }
 }
 
 /// What adding one block did.
@@ -470,6 +486,7 @@ struct DayPlanner {
     func stamp(_ template: StampTemplate,
                inputs: DayPlanInputs,
                openTasks: [TaskItem]) -> StampResult {
+        guard !dayHasPassed(inputs) else { return refusedStamp(inputs: inputs) }
         let busy = writer.contents(for: inputs.date,
                                    ignoring: inputs.hiddenCalendarIDs,
                                    calendar: inputs.calendar).busy
@@ -488,6 +505,8 @@ struct DayPlanner {
                mode: StampPreview.Mode,
                inputs: DayPlanInputs,
                openTasks: [TaskItem]) throws -> StampOutcome {
+        // First, ahead of the staleness check: a day that has ended is not a plan that moved.
+        try refuseIfDayHasPassed(inputs)
         let contents = writer.contents(for: inputs.date,
                                        ignoring: inputs.hiddenCalendarIDs,
                                        calendar: inputs.calendar)
@@ -511,6 +530,8 @@ struct DayPlanner {
     func replace(with template: StampTemplate,
                  inputs: DayPlanInputs,
                  openTasks: [TaskItem]) throws -> StampResult {
+        // Before the clear, which would delete the day's blocks and then have nothing to stamp.
+        try refuseIfDayHasPassed(inputs)
         // The index comes from the tasks as they were before the clear, as it always has.
         let floor = Self.nextInboxSortIndex(openTasks)
         let cleared = try clear(inputs: inputs, openTasks: openTasks)
@@ -587,6 +608,28 @@ struct DayPlanner {
                                             created: created,
                                             insertedTaskIDs: insertedIDs,
                                             cleared: cleared))
+    }
+
+    // MARK: Past days
+
+    /// Whether `inputs.date` ended before the moment of this call.
+    ///
+    /// Judged by the later of `inputs.now` and `clock()`. `inputs.now` is the view's ticking
+    /// state and is up to 30 seconds behind, so a sheet opened at 23:58 and confirmed at 00:01
+    /// still carries a `now` on yesterday; the real clock is what catches that. The rule itself
+    /// is `DaySchedule.isPastDay`, the one `plannableWindow` is built on.
+    private func dayHasPassed(_ inputs: DayPlanInputs) -> Bool {
+        DaySchedule.isPastDay(inputs.date, now: Swift.max(inputs.now, clock()), calendar: inputs.calendar)
+    }
+
+    private func refuseIfDayHasPassed(_ inputs: DayPlanInputs) throws {
+        if dayHasPassed(inputs) { throw StampRefusal.dayHasPassed }
+    }
+
+    /// The result of a stamp that was refused: empty, with an undo that has no effect.
+    private func refusedStamp(inputs: DayPlanInputs) -> StampResult {
+        StampResult(created: [], failures: [], unplaced: [], movedCount: 0, insertedTaskIDs: [],
+                    cleared: nil, undo: UndoRecord(inputs: inputs, created: []), dayHasPassed: true)
     }
 
     // MARK: Clear

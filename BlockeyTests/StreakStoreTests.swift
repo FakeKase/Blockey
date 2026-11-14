@@ -212,7 +212,7 @@ struct StreakStoreTests {
     }
 
     @Test("Adding a block records through the planner")
-    func addBlock() throws {
+    func addBlockIfFreeRecords() throws {
         let rig = try makeRig()
         rig.writer.failCreateAtCalls = [0]
         #expect(throws: (any Error).self) {

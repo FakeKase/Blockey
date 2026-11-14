@@ -194,9 +194,11 @@ struct TodayView: View {
     }
 
     /// The first-launch card: only for people who were handed the sample templates and have
-    /// not answered it, while Workday still exists to be shown.
+    /// not answered it, while Workday still exists to be shown. Not on a day that has passed:
+    /// it sells "add it to a day", which that day no longer accepts, and it would sit above
+    /// "This day has passed."
     private var showsStarterCard: Bool {
-        hasSeededTemplates && !hasSeenStarterNote && armedTask == nil
+        hasSeededTemplates && !hasSeenStarterNote && armedTask == nil && !isPastDay
             && templates.contains { $0.name == "Workday" }
     }
 
@@ -653,20 +655,30 @@ struct TodayView: View {
     /// Full day: no 15 minute gap is left. Today also gets a way forward, because the app knows
     /// the day is full and would otherwise offer nothing but a disabled button.
     private var noFreeTimeLine: some View {
-        HStack(spacing: Spacing.xs) {
-            Text(PlanCopy.noFreeTime(dayPhrase: dayPhrase)).typeRole(.supporting)
-            Spacer(minLength: Spacing.xs)
+        // Stacked at accessibility sizes, like the bar below it: the sentence and the button
+        // cannot share a line there.
+        let stacked = typeSize.isAccessibilitySize
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.xs))
+            : AnyLayout(HStackLayout(spacing: Spacing.xs))
+        return layout {
+            Text(PlanCopy.noFreeTime(dayPhrase: dayPhrase))
+                .typeRole(.supporting)
+                .fixedSize(horizontal: false, vertical: true)
+            if !stacked { Spacer(minLength: Spacing.xs) }
             if isToday {
                 Button("Try tomorrow") { shiftDay(1) }
                     .typeRole(.control)
                     .frame(minHeight: Spacing.minTap)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// A day that has passed takes no new blocks. "Add my Workday" is hidden here on purpose:
-    /// stamping does not read `plannableWindow`, so it is the one path that could still write
-    /// into the past.
+    /// A day that has passed takes no new blocks. "Add my Workday" is hidden here on purpose,
+    /// though no longer because it is the one path that could write into the past: the planner
+    /// now refuses to stamp such a day (`StampRefusal.dayHasPassed`). A button that can only
+    /// answer "nothing was added" is noise, so the view still does not offer it.
     private var pastDayBar: some View {
         VStack(spacing: Spacing.xs) {
             Text(PlanCopy.dayHasPassed).typeRole(.supporting)
@@ -829,12 +841,11 @@ struct TodayView: View {
     /// repeats what the screen already shows and a second row would crowd the bar. VoiceOver
     /// users still hear it: nothing else will say it, since no banner id changes.
     private func present(_ incoming: PlanBanner) {
-        let shown = PlanBanner.keepingUndo(incoming, over: banner)
-        guard shown.id == incoming.id else {
+        guard let shown = PlanBanner.presenting(incoming, over: banner) else {
             if voiceOverRunning { AccessibilityNotification.Announcement(incoming.text).post() }
             return
         }
-        withAnimation { banner = incoming }
+        withAnimation { banner = shown }
     }
 
     private func openInboxFromBanner() {
@@ -885,19 +896,17 @@ struct TodayView: View {
     /// A tap on the timeline. `DaySchedule.resolveTap` decides where the block starts and how
     /// much room it has, or why not; this only routes the answer.
     private func tapFreeTime(at tapped: Date) {
-        // The day is checked first: on a day that has passed a tap does nothing and says nothing,
-        // rather than warning "that time has passed" about every spot on the screen.
-        guard !isPastDay, canOpenNewBlock else { return }
-        switch DaySchedule.resolveTap(at: tapped, busy: contents.busy, window: window,
-                                      plannableWindow: plannableWindow,
-                                      snapMinutes: snapMinutes, calendar: calendar) {
-        case .slot(let start, let room):
+        // `FreeTimeTap` checks the day first, then whether anything else owns the screen.
+        switch FreeTimeTap.route(at: tapped, isPastDay: isPastDay, canOpenNewBlock: canOpenNewBlock,
+                                 busy: contents.busy, window: window, plannableWindow: plannableWindow,
+                                 snapMinutes: snapMinutes, calendar: calendar) {
+        case .ignore:
+            break
+        case .openSheet(let start, let room):
             tapFeedback += 1
             newBlockRequest = NewBlockRequest(start: start, room: room)
-        case .rejected(let reason):
-            // A tap on a meeting or a block has no warning (nil): silence, no banner, no haptic.
-            guard let text = PlanCopy.tapWarning(for: reason) else { return }
-            present(PlanBanner(text: text, isWarning: true, isAdvisory: true))
+        case .hint(let text):
+            present(PlanBanner.tapHint(text))
         }
     }
 
@@ -905,8 +914,7 @@ struct TodayView: View {
     /// plan sheet's, and carries no Undo: deleting is two taps from the block sheet.
     private func newBlockAdded(title: String, start: Date) {
         reload()
-        pendingBanner = PlanBanner(text: PlanCopy.added(title: title, start: start, dayPhrase: dayPhrase),
-                                   isAdvisory: true)
+        pendingBanner = PlanBanner.added(title: title, start: start, dayPhrase: dayPhrase)
         newBlockRequest = nil
     }
 

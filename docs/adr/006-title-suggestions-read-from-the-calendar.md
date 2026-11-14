@@ -249,3 +249,12 @@ Matches phase 4 of `docs/feedback-plan-2026-11.md`. Test names are in its Append
 5. Owner: the Thai keyboard check on the phone (plan task 4.6).
 6. `qa-engineer` and `architect`: phase 5.1. Grep every mechanism above before this ADR is marked
    accepted.
+
+## Addendum, 2026-11-14: the `+` button is gone
+
+The decision on the default title "New block" cites the `+` button (`TodayView.swift:552`). That
+button was removed by the Today-first change (`docs/ui-spec-today-first.md`). A new block is now
+made in the New block sheet (`Views/NewBlockSheet.swift`), opened from the "Add a block" bar or by
+tapping a free gap, and written through `DayPlanner.addBlockIfFree`. The shared-constant decision
+stands for the sheet's default title and for new template rows (`TemplatesView.swift`). The line
+numbers above describe the code as it was when this ADR was written.

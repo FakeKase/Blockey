@@ -337,10 +337,9 @@ struct PlanSheet: View {
                 flagStale()
             }
         } catch {
-            // The only throw `stamp(expecting:)` has is Start over failing to clear the day,
-            // and `DayPlanner.clear` throws having changed nothing, so this wording is exact.
-            // Keep mode cannot reach here.
-            let text = "Couldn\u{2019}t clear \(dayPhrase). Nothing was changed. Try again."
+            // Two throws: the planner refusing a day that has passed (`StampRefusal`, nothing
+            // touched), and Start over failing to clear the day. `StampFailureText` words each.
+            let text = StampFailureText.text(for: error, dayPhrase: dayPhrase)
             errorText = text
             AccessibilityNotification.Announcement(text).post()
         }
