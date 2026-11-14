@@ -24,8 +24,9 @@ What was checked against the source on 2026-11-04 before writing (grep, not memo
   `Views/CategoryStyle+Color.swift`) and **no view uses them yet**. Every tint site still reads
   `BlockCategory.tint`: `TimelineCanvas.swift:314`, `:381`, `Emoji.swift:76`, `InboxTray.swift:145`,
   `RootView.swift:40`.
-- `ColorSurfaces.assumedPendingStory1` is still the assumed canvas, so the preview patches and the
-  warnings are judged against assumed surfaces until Story 1 publishes real ones.
+- `ColorSurfaces.published` (was `assumedPendingStory1`) is the canvas Story 1 (#11) published, with
+  the same bytes the designer had assumed, so the preview patches and the warnings are judged
+  against the real surfaces.
 - The pure layer has **no** function for: listing archived categories, reordering, counting what
   uses a category, picking a default swatch, the emoji suggestions, or turning a concern into a
   sentence. Section 9 lists them. Do not build views that compute these inline.

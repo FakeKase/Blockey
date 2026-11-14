@@ -15,7 +15,7 @@ struct DesignTokenPinTests {
         (.timelineIn,      "#FFFFFF", "#1C1C1E"),
         (.timelineOut,     "#FAF8F5", "#111112"),
         (.raised,          "#FFFFFF", "#2C2C2E"),
-        (.controlFill,     "#EEECE9", "#2C2C2E"),
+        (.controlFill,     "#EEECE9", "#3A3A3C"),
         (.hairline,        "#DFDCD8", "#3F3F41"),
         (.meetingFill,     "#EEECE9", "#2A2A2C"),
         (.meetingEdge,     "#B9B5B0", "#5A5A5C"),

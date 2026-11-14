@@ -59,7 +59,10 @@ enum ColorRole: CaseIterable, Sendable {
             // Light equals canvas; dark is canvas under about 40 percent black.
             return ColorPair(light: s.light.canvas, dark: SRGB(rgb: 0x111112))
         case .raised:          return ColorPair(light: 0xFFFFFF, dark: 0x2C2C2E)
-        case .controlFill:     return ColorPair(light: 0xEEECE9, dark: 0x2C2C2E)
+        case .controlFill:
+            // Light is the meeting fill on purpose, so it is read from there, not re-typed. Dark is one
+            // step above `raised`: at 0x2C2C2E it equalled `raised` and secondary buttons vanished.
+            return ColorPair(light: s.light.meetingFill, dark: SRGB(rgb: 0x3A3A3C))
         case .hairline:        return ColorPair(light: 0xDFDCD8, dark: 0x3F3F41)
         case .meetingFill:
             return ColorPair(light: s.light.meetingFill, dark: s.dark.meetingFill)

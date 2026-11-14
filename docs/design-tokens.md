@@ -8,7 +8,7 @@ Owner answers: none given, so the epic recommendations stand. Q1: dark mode is f
 
 ## 0. Decisions in one screen
 
-- **Canvas and meeting fill are published unchanged** from `docs/category-palette.md` section 1 (`#FAF8F5` / `#1C1C1E`, `#EEECE9` / `#2A2A2C`). Every category measurement therefore still holds. `ColorSurfaces.assumedPendingStory1` becomes the published declaration with the same bytes.
+- **Canvas and meeting fill are published unchanged** from `docs/category-palette.md` section 1 (`#FAF8F5` / `#1C1C1E`, `#EEECE9` / `#2A2A2C`). Every category measurement therefore still holds. `ColorSurfaces.assumedPendingStory1` is now the published declaration `ColorSurfaces.published`, with the same bytes.
 - **Two zones inside the timeline, chosen so the palette's measured surface is always the worst case.** In light, the planning window is lifted to white and the outside stays canvas. In dark, the planning window is the canvas and the outside is dimmed darker. Blocks never sit on anything harder to read than what the palette was measured against.
 - **Ink is the accent.** Accent = `inkPrimary`. Button label on it = `onAccent` (= canvas). The current `AccentColor` asset is not "default SwiftUI blue" but a custom blue (light 0.29/0.40/0.87, about `#4A66DE`) that is within a few bytes of the Blue category spine `#4664DC`. So accent and a category colour are almost the same colour today; ink removes that.
 - **Text on a category fill is ink**, so `onFill` changes from `#000000` / `#FFFFFF` to `inkPrimary` (open decision D1; measured below).
@@ -140,7 +140,7 @@ All values are `#RRGGBB` sRGB, light then dark. Define each as one dynamic colou
 | `timelineIn` | `#FFFFFF` | `#1C1C1E` | Planning-window band on the timeline. Light is lifted, dark equals canvas. |
 | `timelineOut` | `#FAF8F5` | `#111112` | Outside the planning window. Light equals canvas, dark is canvas under about 40 percent black. |
 | `raised` | `#FFFFFF` | `#2C2C2E` | Cards, grouped rows, anything that sits on `canvas` and reads as an object |
-| `controlFill` | `#EEECE9` | `#2C2C2E` | Recessed neutral for fields, unselected pills, the emoji well. Light matches `meetingFill` on purpose; dark matches `raised`. |
+| `controlFill` | `#EEECE9` | `#3A3A3C` | Recessed neutral for fields, unselected pills, the emoji well. Light matches `meetingFill` on purpose. Dark is one step above `raised`: at `#2C2C2E` it equalled `raised` and secondary buttons vanished on cards and the action bar (found while building the Figma file, 2026-11-14). |
 | `hairline` | `#DFDCD8` | `#3F3F41` | Hour rules, dividers, card edges |
 | `meetingFill` | `#EEECE9` | `#2A2A2C` | Fixed-event chip fill (unchanged from the palette doc) |
 | `meetingEdge` | `#B9B5B0` | `#5A5A5C` | Dashed 1pt edge of a meeting; also the dashed edge of neutral wells |
@@ -221,7 +221,7 @@ Targets are from the epic section 2 table, plus the sheet-text floor of 4.5 from
 | now-line on `timelineOut` | 6.2 | 6.8 | 3 | pass |
 | `warning` on `canvas` | 5.1 | 9.5 | 4.5 | pass |
 | `warning` on `raised` | 5.4 | 7.8 | 4.5 | pass |
-| `inkPrimary` on `accentWash` over `timelineIn` ("Tap to place") | 15.0 | 10.7 | 4.5 | pass. Today it is 3.44 light and 4.08 dark (`design-review.md` section 5). |
+| `inkPrimary` on `accentWash` over `timelineIn` ("Tap to place") | 15.0 | 10.9 | 4.5 | pass. Today it is 3.44 light and 4.08 dark (`design-review.md` section 5). |
 
 **Misses: none.** Thin margins to recheck by script first: dark `onFillSecondary` on Gold (4.75 against 4.5), dark `inkTertiary` on `raised` (3.1 against 3.0), dark `inkPrimary` on Gold fill (7.3 against an aim of 7).
 
@@ -259,7 +259,7 @@ Both stay above 4.5 and the 7 aim. Code touched if D1 is accepted: `CategoryPale
 
 - New folder `Blockey/Views/DesignSystem/`, auto-included. Files: `Spacing.swift` (the six values plus `pageMargin = 16`, `minTap = 44`), `Radius.swift`, `Stroke.swift`, `Surface.swift` (colours as dynamic `UIColor` pairs through the existing `SRGB.uiColor`), `Typography.swift` (the 13 roles as `ViewModifier`s or `Font` statics; times add `.fontDesign(.rounded)` and `monospacedDigit()`).
 - `SRGB` and the tokens' hex values live in one place. The qa test reads the same table.
-- `ColorSurfaces.assumedPendingStory1` (`Catalog/ColorSurfaces.swift:20`) is renamed to a published declaration with the same canvas and meeting fill bytes. `Surface.canvas` and `Surface.meetingFill` are built from `ColorSurfaces`, not re-typed (Views may read Catalog, never the reverse), so there is one copy of those four bytes. Architect to confirm the dependency direction (epic task list).
+- `ColorSurfaces.assumedPendingStory1` was renamed to `ColorSurfaces.published` (`Catalog/ColorSurfaces.swift`) with the same canvas and meeting fill bytes. `ColorRole.canvas` and `ColorRole.meetingFill` (`Views/DesignSystem/Surface.swift`) are built from `ColorSurfaces`, not re-typed (Views may read Catalog, never the reverse), so there is one copy of those four bytes. Architect to confirm the dependency direction (epic task list).
 - `AccentColor.colorset` gets the two `inkPrimary` values.
 - No view changes. The app will look the same after this story; the visible changes arrive with the story that owns each file.
 

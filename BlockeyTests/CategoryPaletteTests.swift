@@ -4,7 +4,7 @@ import Foundation
 
 /// Plan Appendix A.4, CategoryPalette (task 3.3). Floors are recomputed here from the hex values
 /// with `CategoryColorMath`; the document's tables are never copied in, so a drifting formula or a
-/// mistyped hex fails loudly. Surfaces are the assumed ones, pending Story 1 (#11).
+/// mistyped hex fails loudly. Surfaces are the ones Story 1 (#11) published.
 @Suite("CategoryPalette")
 struct CategoryPaletteTests {
     private typealias M = CategoryColorMath
@@ -107,8 +107,8 @@ struct CategoryPaletteTests {
         #expect(abs(M.contrastRatio(sw[9].colors.light.fill, surfaces.light.canvas) - 1.35) < 0.05)    // Mint
     }
 
-    @Test func assumedSurfacesArePendingAndMeetingFillIsGrey() {
-        // If Story 1 publishes real surfaces, these two lines are what to revisit.
+    @Test func publishedMeetingFillIsGrey() {
+        // The palette's floors assume a neutral meeting fill; revisit if the published one gains colour.
         for isDark in modes {
             let m = surfaces.mode(isDark: isDark)
             #expect(M.lab(m.meetingFill).chroma < 3)

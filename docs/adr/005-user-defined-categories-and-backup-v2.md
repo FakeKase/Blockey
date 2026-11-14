@@ -431,8 +431,9 @@ already rides in the token as `t=` (`BlockToken.swift:8`, now `:87` and `:104-10
 - The custom-colour derivation. Its targets are now set (`DerivationTargets.measured`,
   `Catalog/CustomCategoryColor.swift:28-36`) and pinned by the hue sweep, but how a derived colour
   looks next to the curated ones is still a judgement for a device screenshot, not a test.
-- The floors are judged against `ColorSurfaces.assumedPendingStory1`, the designer's assumed canvas
-  and meeting fill, until redesign Story 1 (#11) publishes real surfaces.
+- ~~The floors are judged against `ColorSurfaces.assumedPendingStory1`, the designer's assumed
+  canvas and meeting fill, until redesign Story 1 (#11) publishes real surfaces.~~ Resolved: see the
+  addendum at the end of this file.
 - Old-build behaviour on a v2 file is reasoned from the code above, not observed.
 
 **Escape hatch**
@@ -864,3 +865,12 @@ Hashes of the user-visible columns (titles, category raw values, minutes, ids, t
 ActivityDay rows are identical before and after. The app launched with no re-seeding and showed
 the existing streak, inbox and templates. SwiftData's lightweight migration added the new table
 and left everything else intact.
+
+## Addendum: Story 1 published the surfaces (2026-11-14)
+
+Redesign Story 1 (#11, `docs/design-tokens.md` section 4.1) published the canvas and meeting fill
+with the same bytes `docs/category-palette.md` section 1 had assumed, so every floor measured
+against them still stands. `ColorSurfaces.assumedPendingStory1` is now `ColorSurfaces.published`
+(`Catalog/ColorSurfaces.swift`). `Views/DesignSystem/Surface.swift` builds `canvas`, `meetingFill`
+and `onAccent` from it, so those bytes still have one copy and `Catalog/` stays Foundation only.
+The mentions of `assumedPendingStory1` above are history and describe the code at the time.
