@@ -18,14 +18,31 @@ struct PlanBanner: Identifiable, Equatable {
     var action: Action?
     /// Shown as the result of an Undo, which lingers a little longer than a plain success.
     var afterUndo = false
+    /// A hint or a confirmation the screen already makes obvious (a tap that opened nothing, a
+    /// block that just appeared). It never takes the place of a banner that still offers Undo.
+    var isAdvisory = false
 
     init(text: String, isWarning: Bool = false, undo: UndoRecord? = nil,
-         action: Action? = nil, afterUndo: Bool = false) {
+         action: Action? = nil, afterUndo: Bool = false, isAdvisory: Bool = false) {
         self.text = text
         self.isWarning = isWarning
         self.undo = undo?.hasEffect == true ? undo : nil
         self.action = action
         self.afterUndo = afterUndo
+        self.isAdvisory = isAdvisory
+    }
+
+    /// What Today should be showing when `incoming` arrives while `current` is up.
+    ///
+    /// Any banner normally replaces the last, and replacing drops its `UndoRecord`. That is right
+    /// for the result of another real action, and wrong for a mis-tap warning or an "Added"
+    /// line arriving seconds after Fill day or a template: it would silently cost the user their
+    /// only way back. So an advisory banner yields to a pending Undo instead of keeping it alive
+    /// beside it (the banner holds one record, and two rows would crowd the bar). The caller
+    /// speaks the dropped text to VoiceOver, since nothing else will.
+    static func keepingUndo(_ incoming: PlanBanner, over current: PlanBanner?) -> PlanBanner {
+        if incoming.isAdvisory, let current, current.undo != nil { return current }
+        return incoming
     }
 
     /// How long it stays when nothing is holding it open.

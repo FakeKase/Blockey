@@ -221,11 +221,6 @@ enum AddBlockOutcome: Equatable {
     case conflict(nextFit: TimeRange?)
 }
 
-enum AddBlockError: LocalizedError {
-    case noLongerFree
-    var errorDescription: String? { "That time is no longer free." }
-}
-
 /// What filling the day did.
 struct FillResult: Equatable {
     /// A block written, with the task it was made from, as that task was when it was deleted.
@@ -710,18 +705,6 @@ struct DayPlanner {
                                            alarmMinutesBefore: inputs.alarmMinutesBefore)
         recordActivity(ifWritten: 1, inputs: inputs)
         return .written(block)
-    }
-
-    /// Throwing form of `addBlockIfFree`, for the call site that predates the outcome (the
-    /// toolbar button, until the Today-first UI removes it). A conflict becomes an error with a
-    /// safe message instead of an overlapping write. Delete this with that button.
-    @discardableResult
-    func addBlock(title: String, range: TimeRange, categorySlug: String?,
-                  inputs: DayPlanInputs) throws -> Block {
-        switch try addBlockIfFree(title: title, range: range, categorySlug: categorySlug, inputs: inputs) {
-        case .written(let block): return block
-        case .conflict: throw AddBlockError.noLongerFree
-        }
     }
 
     /// Counts today toward the streak (issue #7), but only when a block was actually written.

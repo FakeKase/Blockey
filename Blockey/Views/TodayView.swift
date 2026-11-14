@@ -2,7 +2,8 @@ import SwiftUI
 import SwiftData
 
 /// The whole app, really: one day, what is fixed, what you have blocked, and
-/// the two actions that fill the rest: add a template ("Add my Workday"), place a task.
+/// the actions that fill the rest: tap free time (or "Add a block") to put a block there,
+/// add a template ("Add my Workday"), or open the inbox to place a saved task.
 struct TodayView: View {
     @Environment(CalendarService.self) private var calendars
     @Environment(\.modelContext) private var context
@@ -42,6 +43,12 @@ struct TodayView: View {
     /// Nil until first computed, so the first load is never announced (issue #7).
     @State private var streak: StreakSummary?
     @State private var isConfirmingClear = false
+    /// The New block sheet, when it is up. Its own item rather than a case of `Sheet`, which has
+    /// no payload to carry the start time. Never set while `sheet` or `selectedBlock` is: two
+    /// `.sheet(item:)` on one view are not reliably presented together.
+    @State private var newBlockRequest: NewBlockRequest?
+    /// Bumped when a tap on free time opens the sheet, to fire the light haptic the drag uses.
+    @State private var tapFeedback = 0
 
     private let clock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
     private var calendar: Calendar { .current }
@@ -73,10 +80,34 @@ struct TodayView: View {
     /// The part of the window still ahead of you.
     ///
     /// Planning is always forward-looking: counting this morning's elapsed
-    /// hours as "free", or offering them as slots, is just wrong by lunchtime.
+    /// hours as "free", or offering them as slots, is just wrong by lunchtime. On a day that has
+    /// passed it is empty, so the tap, Fill day and Place all refuse it without a special case.
     private var plannableWindow: TimeRange {
-        guard isToday else { return window }
-        return TimeRange(start: max(window.start, now), end: max(window.start, window.end))
+        DaySchedule.plannableWindow(window: window, selectedDate: selectedDate, now: now, calendar: calendar)
+    }
+
+    /// Before today, by the same clock `plannableWindow` uses (`now`, which the demo pins).
+    private var isPastDay: Bool {
+        calendar.startOfDay(for: selectedDate) < calendar.startOfDay(for: now)
+    }
+
+    /// Free stretches a block can start in. 15 minutes is the shortest block a tap creates.
+    private var openGaps: [TimeRange] {
+        DaySchedule.gaps(busy: contents.busy, within: plannableWindow,
+                         minimumDuration: DaySchedule.minimumTapDuration)
+    }
+
+    /// Where "Add a block" puts the block: the first free quarter hour, never an overlap. Nil
+    /// means the day is full, and the button says so instead of inventing a time.
+    private var firstFreeSlot: (start: Date, room: TimeInterval)? {
+        DaySchedule.firstFreeSlot(busy: contents.busy, plannableWindow: plannableWindow,
+                                  snapMinutes: snapMinutes, calendar: calendar)
+    }
+
+    /// Whether anything else owns the screen. A free-time tap or "Add a block" while armed, or
+    /// while any sheet is up, does nothing (spec 2.3).
+    private var canOpenNewBlock: Bool {
+        armedTask == nil && sheet == nil && selectedBlock == nil && newBlockRequest == nil
     }
 
     /// Blocks whose token is gone, so Blockey can no longer tell whether they
@@ -153,12 +184,13 @@ struct TodayView: View {
 
     /// Whether a banner timer should hold still: under VoiceOver (the banner stays until it is
     /// dismissed), and while a sheet other than the inbox covers the banner (Q7). The inbox
-    /// shows its own copy, so it does not pause.
+    /// shows its own copy, so it does not pause. The New block sheet covers it too.
     private var isBannerTimerPaused: Bool {
         #if DEBUG && targetEnvironment(simulator)
         if DemoScenario.holdsBanner { return true }
         #endif
-        return voiceOverRunning || selectedBlock != nil || (sheet != nil && sheet != .inbox)
+        return voiceOverRunning || selectedBlock != nil || newBlockRequest != nil
+            || (sheet != nil && sheet != .inbox)
     }
 
     /// The first-launch card: only for people who were handed the sample templates and have
@@ -248,6 +280,17 @@ struct TodayView: View {
             )
             .presentationDetents([.medium])
         }
+        .sheet(item: $newBlockRequest, onDismiss: showPendingBanner) { request in
+            NewBlockSheet(request: request,
+                          dayLabel: isToday ? "Today" : weekdayName,
+                          dayPhrase: dayPhrase,
+                          // Nobody chose a category, so not one that is archived
+                          // ("not offered for new work", UI spec 1.2).
+                          defaultCategory: catalog.defaultSlugForNewWork,
+                          makeInputs: { planInputs },
+                          onAdded: newBlockAdded)
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: tapFeedback)
         .confirmationDialog("Clear \(editableBlockCount) block\(editableBlockCount == 1 ? "" : "s")?",
                             isPresented: $isConfirmingClear, titleVisibility: .visible) {
             Button("Clear the day", role: .destructive) { clearDay() }
@@ -261,6 +304,10 @@ struct TodayView: View {
             if let pinned = DemoScenario.overrideNow { now = pinned }
             if DemoScenario.isRequested {
                 DemoScenario.apply(calendars: calendars, context: context, on: selectedDate)
+            }
+            if let offset = DemoScenario.dayOffset,
+               let moved = calendar.date(byAdding: .day, value: offset, to: selectedDate) {
+                selectedDate = moved
             }
             #endif
             reload()
@@ -283,6 +330,10 @@ struct TodayView: View {
             if DemoScenario.wantsInbox {
                 inboxDetent = .medium
                 sheet = .inbox
+            }
+            if DemoScenario.wantsNewBlock {
+                try? await _Concurrency.Task.sleep(for: .milliseconds(800))
+                openNewBlockFromBar()
             }
             #endif
         }
@@ -381,7 +432,7 @@ struct TodayView: View {
                 Spacer()
 
                 if !isToday {
-                    Button("Today") { withAnimation { selectedDate = .now } }
+                    Button("Today") { goToToday() }
                         .font(.subheadline.weight(.medium))
                         .buttonStyle(.bordered)
                         .controlSize(.small)
@@ -405,21 +456,23 @@ struct TodayView: View {
     }
 
     private var summaryLine: String {
-        let free = DaySchedule.gaps(busy: contents.busy, within: plannableWindow, minimumDuration: 15 * 60)
-            .reduce(0) { $0 + $1.duration }
+        let free = openGaps.reduce(0) { $0 + $1.duration }
         let hours = free / 3600
         let freeText = hours >= 1
             ? String(format: "%.0fh free", hours.rounded())
             : "\(Int(free / 60)) min free"
 
-        if contents.blocks.isEmpty, !contents.fixed.isEmpty, let template = templateForToday {
+        // A day that has passed has no plannable time, so "0 min free" would be noise, and
+        // "add your Workday" advice would point at something the day no longer accepts.
+        if contents.blocks.isEmpty, !contents.fixed.isEmpty, let template = templateForToday, !isPastDay {
             return "Your meetings are in. Add your \(template.name) to fill the rest."
         }
         if contents.blocks.isEmpty {
-            return "Nothing blocked · \(freeText)"
+            return isPastDay ? "Nothing blocked" : "Nothing blocked · \(freeText)"
         }
         let count = contents.blocks.count
-        return "\(count) block\(count == 1 ? "" : "s") · \(freeText)"
+        let blocksText = "\(count) block\(count == 1 ? "" : "s")"
+        return isPastDay ? blocksText : "\(blocksText) · \(freeText)"
     }
 
     private var allDayBanner: some View {
@@ -444,12 +497,15 @@ struct TodayView: View {
             blocks: contents.blocks,
             fixed: contents.fixed,
             candidateGaps: candidateGaps,
+            // The candidate slots speak for themselves while armed.
+            openGaps: armedTask == nil && !isPastDay ? openGaps : [],
             armedDuration: armedTask?.duration,
             now: now,
             snapMinutes: snapMinutes,
             calendar: calendar,
             onSelectBlock: { if armedTask == nil { selectedBlock = $0 } },
             onPlace: { place(armedTask, at: $0) },
+            onTapFreeTime: tapFreeTime,
             onMove: { block, range in
                 perform { try calendars.update(block, range: range) }
             }
@@ -461,14 +517,15 @@ struct TodayView: View {
     /// ruler is already doing useful work and a card would be in the way.
     @ViewBuilder
     private var emptyDayCard: some View {
-        if contents.isEmpty && armedTask == nil {
+        // Not on a day that has passed: the card sells actions the day no longer accepts.
+        if contents.isEmpty && armedTask == nil && !isPastDay {
             VStack(spacing: 7) {
                 EmojiIllustration(emoji: "\u{1F5D3}\u{FE0F}", symbolName: "calendar")
                     .padding(.bottom, 2)
                 if let template = templateForToday {
                     Text("Nothing planned yet")
                         .font(.headline)
-                    Text("Add your \(template.name) for a ready-made day, then drop anything else into the gaps.")
+                    Text("Add your \(template.name) for a ready-made day, then tap any free time to add more.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -479,6 +536,10 @@ struct TodayView: View {
                     Text("No template for \(weekdayName)s yet")
                         .font(.headline)
                     Text("A template is your usual day. Set one up and every \(weekdayName) takes one tap.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    Text("Or tap any free time to add a block.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -497,7 +558,7 @@ struct TodayView: View {
     // MARK: Action area
 
     private var actionArea: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: Spacing.xs) {
             if showsStarterCard { starterCard }
             // The inbox tray shows its own copy, so VoiceOver never meets two Undo buttons.
             if sheet != .inbox { bannerView }
@@ -507,9 +568,8 @@ struct TodayView: View {
                 defaultBar
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-        .padding(.bottom, 6)
+        .padding(.horizontal, Spacing.pageMargin)
+        .padding(.vertical, Spacing.xs)
         .background(.bar)
     }
 
@@ -546,36 +606,80 @@ struct TodayView: View {
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
+    @ViewBuilder
     private var defaultBar: some View {
-        // Stacked at accessibility sizes, where the two buttons cannot share a line.
+        if isPastDay { pastDayBar } else { plannableBar }
+    }
+
+    /// Add a block (the way in when you do not want to aim at the timeline) beside the template.
+    /// Stacked at accessibility sizes, where the two buttons cannot share a line.
+    @ViewBuilder
+    private var plannableBar: some View {
+        let slot = firstFreeSlot
         let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: 10))
-            : AnyLayout(HStackLayout(spacing: 10))
-        return layout {
+            ? AnyLayout(VStackLayout(spacing: Spacing.xs))
+            : AnyLayout(HStackLayout(spacing: Spacing.xs))
+        VStack(spacing: Spacing.xs) {
+            if slot == nil { noFreeTimeLine }
+            layout {
+                Button {
+                    openNewBlockFromBar()
+                } label: {
+                    Label("Add a block", systemImage: "plus")
+                        .typeRole(.control)
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                        .minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(slot == nil)
+
+                Button {
+                    addTemplate()
+                } label: {
+                    Label(templateForToday.map { "Add my \($0.name)" } ?? "Set up a template",
+                          systemImage: "square.stack.3d.up.fill")
+                        .typeRole(.control)
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                        .minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+        .controlSize(.large)
+    }
+
+    /// Full day: no 15 minute gap is left. Today also gets a way forward, because the app knows
+    /// the day is full and would otherwise offer nothing but a disabled button.
+    private var noFreeTimeLine: some View {
+        HStack(spacing: Spacing.xs) {
+            Text(PlanCopy.noFreeTime(dayPhrase: dayPhrase)).typeRole(.supporting)
+            Spacer(minLength: Spacing.xs)
+            if isToday {
+                Button("Try tomorrow") { shiftDay(1) }
+                    .typeRole(.control)
+                    .frame(minHeight: Spacing.minTap)
+            }
+        }
+    }
+
+    /// A day that has passed takes no new blocks. "Add my Workday" is hidden here on purpose:
+    /// stamping does not read `plannableWindow`, so it is the one path that could still write
+    /// into the past.
+    private var pastDayBar: some View {
+        VStack(spacing: Spacing.xs) {
+            Text(PlanCopy.dayHasPassed).typeRole(.supporting)
             Button {
-                addTemplate()
+                goToToday()
             } label: {
-                Label(templateForToday.map { "Add my \($0.name)" } ?? "Set up a template",
-                      systemImage: "square.stack.3d.up.fill")
-                    .font(.subheadline.weight(.medium))
-                    .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-                    .minimumScaleFactor(0.8)
+                Text("Back to today")
+                    .typeRole(.control)
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
-
-            Button {
-                inboxDetent = .medium
-                sheet = .inbox
-            } label: {
-                Label(openTasks.isEmpty ? "Inbox" : "\(openTasks.count)",
-                      systemImage: openTasks.isEmpty ? "tray" : "tray.full.fill")
-                    .font(.subheadline.weight(.medium))
-            }
-            .buttonStyle(.bordered)
-            .accessibilityLabel(openTasks.isEmpty ? "Inbox, empty" : "Inbox, \(openTasks.count) tasks")
+            .controlSize(.large)
         }
-        .controlSize(.large)
     }
 
     @ViewBuilder
@@ -620,9 +724,26 @@ struct TodayView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+        // Beside More, in the slot the old `+` left. In the bar and not in a menu, so the count
+        // is always visible and "never opened it" can be judged by the badge alone.
         ToolbarItem(placement: .topBarTrailing) {
-            Button { addBlock() } label: { Image(systemName: "plus") }
-                .accessibilityLabel("New block")
+            Button {
+                // Already open means inert: the tray is on top of this button anyway.
+                guard sheet != .inbox else { return }
+                inboxDetent = .medium
+                sheet = .inbox
+            } label: {
+                HStack(spacing: Spacing.xxs) {
+                    Image(systemName: InboxBadge.symbol(count: openTasks.count))
+                    if let count = InboxBadge.countText(openTasks.count) {
+                        Text(count).typeRole(.label)
+                    }
+                }
+                .frame(minWidth: Spacing.minTap, minHeight: Spacing.minTap)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel(InboxBadge.accessibilityLabel(count: openTasks.count))
+            .accessibilityHint(InboxBadge.hint)
         }
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
@@ -652,6 +773,10 @@ struct TodayView: View {
     private func shiftDay(_ delta: Int) {
         guard let next = calendar.date(byAdding: .day, value: delta, to: selectedDate) else { return }
         withAnimation { selectedDate = next }
+    }
+
+    private func goToToday() {
+        withAnimation { selectedDate = .now }
     }
 
     private func reload() {
@@ -695,7 +820,21 @@ struct TodayView: View {
         planDraft = nil
         guard let pending = pendingBanner else { return }
         pendingBanner = nil
-        withAnimation { banner = pending }
+        present(pending)
+    }
+
+    /// Shows `incoming` unless it is advisory and a banner with an Undo is up (see
+    /// `PlanBanner.keepingUndo`). Of the two ways to protect that Undo (keep it alive beside the
+    /// new message, or let the new message wait) this one drops the advisory text, because it
+    /// repeats what the screen already shows and a second row would crowd the bar. VoiceOver
+    /// users still hear it: nothing else will say it, since no banner id changes.
+    private func present(_ incoming: PlanBanner) {
+        let shown = PlanBanner.keepingUndo(incoming, over: banner)
+        guard shown.id == incoming.id else {
+            if voiceOverRunning { AccessibilityNotification.Announcement(incoming.text).post() }
+            return
+        }
+        withAnimation { banner = incoming }
     }
 
     private func openInboxFromBanner() {
@@ -734,24 +873,41 @@ struct TodayView: View {
                           action: result.toInbox > 0 ? .openInbox : nil)
     }
 
-    private func addBlock() {
-        let length = TimeInterval(30 * 60)
-        let gaps = DaySchedule.gaps(busy: contents.busy, within: plannableWindow, minimumDuration: length)
-        let fallback = DaySchedule.snap(isToday ? now : window.start, toMinutes: snapMinutes, calendar: calendar)
-        let start = DaySchedule.firstFit(duration: length, in: gaps)?.start ?? fallback
-        do {
-            // Through the planner so the day is counted toward the streak (issue #7).
-            let block = try planner.addBlock(title: DefaultTitles.newBlock,
-                                             range: TimeRange(start: start, duration: length),
-                                             // Nobody chose a category, so not one that is archived
-                                             // ("not offered for new work", UI spec 1.2).
-                                             categorySlug: catalog.defaultSlugForNewWork,
-                                             inputs: planInputs)
-            reload()
-            selectedBlock = block
-        } catch {
-            show(error.localizedDescription, warning: true)
+    // MARK: New block
+
+    /// "Add a block": the first free slot, or nothing. The button is disabled when there is none,
+    /// so the guard is for the demo flag and a stale tap.
+    private func openNewBlockFromBar() {
+        guard canOpenNewBlock, !isPastDay, let slot = firstFreeSlot else { return }
+        newBlockRequest = NewBlockRequest(start: slot.start, room: slot.room)
+    }
+
+    /// A tap on the timeline. `DaySchedule.resolveTap` decides where the block starts and how
+    /// much room it has, or why not; this only routes the answer.
+    private func tapFreeTime(at tapped: Date) {
+        // The day is checked first: on a day that has passed a tap does nothing and says nothing,
+        // rather than warning "that time has passed" about every spot on the screen.
+        guard !isPastDay, canOpenNewBlock else { return }
+        switch DaySchedule.resolveTap(at: tapped, busy: contents.busy, window: window,
+                                      plannableWindow: plannableWindow,
+                                      snapMinutes: snapMinutes, calendar: calendar) {
+        case .slot(let start, let room):
+            tapFeedback += 1
+            newBlockRequest = NewBlockRequest(start: start, room: room)
+        case .rejected(let reason):
+            // A tap on a meeting or a block has no warning (nil): silence, no banner, no haptic.
+            guard let text = PlanCopy.tapWarning(for: reason) else { return }
+            present(PlanBanner(text: text, isWarning: true, isAdvisory: true))
         }
+    }
+
+    /// The sheet wrote the block. The banner waits for the sheet to finish dismissing, like the
+    /// plan sheet's, and carries no Undo: deleting is two taps from the block sheet.
+    private func newBlockAdded(title: String, start: Date) {
+        reload()
+        pendingBanner = PlanBanner(text: PlanCopy.added(title: title, start: start, dayPhrase: dayPhrase),
+                                   isAdvisory: true)
+        newBlockRequest = nil
     }
 
     /// Everything the planner needs to know about the selected day.

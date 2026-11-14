@@ -49,6 +49,14 @@ enum DemoScenario {
         ProcessInfo.processInfo.arguments.contains("-blockeyInbox")
     }
 
+    /// `-blockeyNewBlock` opens the New block sheet at the first free slot, as a tap on "Add a
+    /// block" would, so the sheet can be screenshotted without a tap. `-blockeyDayOffset <n>`
+    /// moves the day on screen by n days (-1 is yesterday), for the past-day bar.
+    static var wantsNewBlock: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeyNewBlock")
+    }
+    static var dayOffset: Int? { value(after: "-blockeyDayOffset").flatMap(Int.init) }
+
     /// `-blockeyComposerText <text>` pre-fills the inbox composer, so suggestions can be
     /// screenshotted without a keyboard.
     static var composerText: String? {

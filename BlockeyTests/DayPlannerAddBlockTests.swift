@@ -163,16 +163,4 @@ struct DayPlannerAddBlockTests {
                                                      categorySlug: nil, inputs: hidden)
         guard case .written = outcome else { Issue.record("expected .written, got \(outcome)"); return }
     }
-
-    @Test("The throwing addBlock refuses a conflict with a safe message instead of overlapping")
-    func legacyAddBlockRefuses() throws {
-        let rig = try makeRig()
-        rig.writer.addFixed("Meeting", range(14, 0, 15, 0))
-        #expect(throws: AddBlockError.self) {
-            try rig.planner.addBlock(title: "New block", range: range(14, 0, 14, 30),
-                                     categorySlug: nil, inputs: inputs())
-        }
-        #expect(AddBlockError.noLongerFree.errorDescription == "That time is no longer free.")
-        #expect(rig.writer.createCalls == 0)
-    }
 }

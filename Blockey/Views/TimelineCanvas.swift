@@ -19,6 +19,9 @@ struct TimelineCanvas: View {
     let fixed: [Block]
     /// Gaps large enough to hold the armed task. Empty when nothing is armed.
     let candidateGaps: [TimeRange]
+    /// Free gaps a tap can turn into a block, for VoiceOver. Empty while a task is armed (the
+    /// candidate slots speak for themselves) and on a day that has passed.
+    let openGaps: [TimeRange]
     let armedDuration: TimeInterval?
     let now: Date
     let snapMinutes: Int
@@ -28,6 +31,9 @@ struct TimelineCanvas: View {
 
     var onSelectBlock: (Block) -> Void
     var onPlace: (Date) -> Void
+    /// A tap on empty timeline, as the time under the finger. The caller decides whether that
+    /// opens anything: this view knows geometry, not rules.
+    var onTapFreeTime: (Date) -> Void
     var onMove: (Block, TimeRange) -> Void
 
     @State private var drag: DragState?
@@ -125,8 +131,12 @@ struct TimelineCanvas: View {
             let contentWidth = geo.size.width - gutterWidth
 
             ZStack(alignment: .topLeading) {
+                // First, so it is under everything: the armed slots and the block chips keep
+                // their own gestures, and this layer only sees taps nothing else wanted.
+                tapLayer(size: geo.size)
                 outOfWindowShading(width: contentWidth)
                 gapLayer(width: contentWidth)
+                freeSlotElements(width: contentWidth)
                 scheduleLayer(width: contentWidth)
                 nowIndicator(width: geo.size.width)
             }
@@ -156,6 +166,45 @@ struct TimelineCanvas: View {
         return ranges
     }
 
+    /// The whole day, as one tap target. The gutter is left out: an hour label is not free time.
+    ///
+    /// Hidden from VoiceOver; `freeSlotElements` is how a VoiceOver user reaches the same action.
+    private func tapLayer(size: CGSize) -> some View {
+        Color.clear
+            .frame(width: size.width, height: size.height)
+            .contentShape(Rectangle())
+            .onTapGesture(count: 1, coordinateSpace: .local) { location in
+                guard location.x >= gutterWidth else { return }
+                onTapFreeTime(date(atY: location.y))
+            }
+            .accessibilityHidden(true)
+    }
+
+    /// One VoiceOver element per free gap while nothing is armed. Nothing is drawn: the gap is
+    /// just time between chips, and a sighted user taps it directly.
+    ///
+    /// Sort priority follows the start time, on these and on the chips, so the day reads top to
+    /// bottom instead of every free slot first (gaps sit before the chips in this stack).
+    private func freeSlotElements(width: CGFloat) -> some View {
+        ForEach(openGaps, id: \.start) { gap in
+            Color.clear
+                .frame(width: width - 8, height: max(minimumBlockHeight, height(for: gap)))
+                .offset(x: gutterWidth + 4, y: y(for: gap.start))
+                .accessibilityElement()
+                .accessibilityLabel("Free slot")
+                .accessibilityValue("\(PlanCopy.timeText(gap.start)) to \(PlanCopy.timeText(gap.end))")
+                .accessibilityHint("Opens the new block form")
+                .accessibilityAddTraits(.isButton)
+                .accessibilitySortPriority(readingPriority(gap.start))
+                .accessibilityAction { onTapFreeTime(gap.start) }
+        }
+    }
+
+    /// Larger reads first, so earlier is larger.
+    private func readingPriority(_ start: Date) -> Double {
+        -start.timeIntervalSince(visible.start)
+    }
+
     private func gapLayer(width: CGFloat) -> some View {
         ForEach(candidateGaps, id: \.start) { gap in
             let duration = armedDuration ?? 0
@@ -180,6 +229,7 @@ struct TimelineCanvas: View {
                 .accessibilityLabel("Free slot")
                 .accessibilityValue(Text(gap.start, format: .dateTime.hour().minute()))
                 .accessibilityAddTraits(.isButton)
+                .accessibilitySortPriority(readingPriority(gap.start))
                 .accessibilityAction {
                     onPlace(DaySchedule.snap(gap.start, toMinutes: snapMinutes, calendar: calendar))
                 }
@@ -220,6 +270,7 @@ struct TimelineCanvas: View {
                     blockView(item, slot: slot)
                 }
             }
+            .accessibilitySortPriority(readingPriority(item.range.start))
         }
     }
 

@@ -216,12 +216,13 @@ struct StreakStoreTests {
         let rig = try makeRig()
         rig.writer.failCreateAtCalls = [0]
         #expect(throws: (any Error).self) {
-            try rig.planner.addBlock(title: "New block", range: range(9, 10), categorySlug: "deep", inputs: inputs())
+            try rig.planner.addBlockIfFree(title: "New block", range: range(9, 10), categorySlug: "deep", inputs: inputs())
         }
         #expect(try rows(rig.context).isEmpty)
 
-        let block = try rig.planner.addBlock(title: "New block", range: range(9, 10),
-                                             categorySlug: "deep", inputs: inputs(alarm: 5))
+        let outcome = try rig.planner.addBlockIfFree(title: "New block", range: range(9, 10),
+                                                     categorySlug: "deep", inputs: inputs(alarm: 5))
+        guard case .written(let block) = outcome else { Issue.record("expected .written, got \(outcome)"); return }
         #expect(block.title == "New block")
         #expect(rig.writer.created.last?.alarm == 5)
         #expect(try rows(rig.context).count == 1)
