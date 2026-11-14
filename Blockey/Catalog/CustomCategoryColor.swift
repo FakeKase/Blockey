@@ -77,7 +77,7 @@ enum CustomCategoryColor {
     /// `others` must already be the *other, unarchived* categories: this function cannot know
     /// which one is being edited or which are archived.
     static func assess(_ colors: CategoryColors,
-                       surfaces: ColorSurfaces = .assumedPendingStory1,
+                       surfaces: ColorSurfaces = .published,
                        others: [(slug: String, colors: CategoryColors)] = [],
                        targets: DerivationTargets = .measured) -> [ColorConcern] {
         var result: [ColorConcern] = []

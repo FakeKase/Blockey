@@ -3,8 +3,8 @@ import UIKit
 
 /// The editor's Colour section (UI spec 3.3, task 3.8b): twelve swatches in picker order, the
 /// `Other...` row, a light and a dark preview on the canvas colours, one warning line and the
-/// derived-brightness note. Judged against `ColorSurfaces.assumedPendingStory1` until Story 1
-/// publishes real surfaces; that is one declaration to change.
+/// derived-brightness note. Judged against `ColorSurfaces.published`, the surfaces Story 1 (#11)
+/// published in `docs/design-tokens.md`.
 struct CategoryColorSection: View {
     @Binding var draft: CategoryDraft
     let catalog: CategoryCatalog
@@ -15,7 +15,7 @@ struct CategoryColorSection: View {
     /// never for a palette tap or on opening the editor.
     @State private var pickedCustom = false
 
-    private let surfaces = ColorSurfaces.assumedPendingStory1
+    private let surfaces = ColorSurfaces.published
 
     var body: some View {
         let line = draft.warningLine(in: catalog, surfaces: surfaces)

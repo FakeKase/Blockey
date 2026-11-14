@@ -160,13 +160,13 @@ struct CategoryDraft: Equatable {
     }
 
     func concerns(in catalog: CategoryCatalog,
-                  surfaces: ColorSurfaces = .assumedPendingStory1) -> [ColorConcern] {
+                  surfaces: ColorSurfaces = .published) -> [ColorConcern] {
         CustomCategoryColor.assess(colors, surfaces: surfaces, others: others(in: catalog))
     }
 
     /// The single warning line, or nil when `assess` finds nothing.
     func warningLine(in catalog: CategoryCatalog,
-                     surfaces: ColorSurfaces = .assumedPendingStory1) -> String? {
+                     surfaces: ColorSurfaces = .published) -> String? {
         ColorConcernCopy.line(for: concerns(in: catalog, surfaces: surfaces), isGrey: isGreyPick) {
             catalog.resolve($0).name
         }

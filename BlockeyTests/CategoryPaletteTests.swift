@@ -8,7 +8,7 @@ import Foundation
 @Suite("CategoryPalette")
 struct CategoryPaletteTests {
     private typealias M = CategoryColorMath
-    private let surfaces = ColorSurfaces.assumedPendingStory1
+    private let surfaces = ColorSurfaces.published
     private let modes = [false, true]
 
     @Test func hasTwelveSwatchesAndTheCountIsDerivedFromThem() {

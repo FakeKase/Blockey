@@ -6,7 +6,7 @@ import Foundation
 @Suite("CustomCategoryColor")
 struct CustomCategoryColorTests {
     private typealias M = CategoryColorMath
-    private let surfaces = ColorSurfaces.assumedPendingStory1
+    private let surfaces = ColorSurfaces.published
     private let targets = DerivationTargets.measured
 
     private func pick(h: Double, c: Double, l: Double = 0.6) -> SRGB { M.srgb(OKLCH(l: l, c: c, h: h)) }

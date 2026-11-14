@@ -160,7 +160,7 @@ struct CategoryColorMathTests {
     @Test func compositeMatchesTheDocumentedMeetingFills() {
         // Black 5 percent over #FAF8F5 and white 6 percent over #1C1C1E. The document rounded the
         // half-byte case (237.5) up; exact arithmetic gives 237. One byte of slack, no more.
-        let s = ColorSurfaces.assumedPendingStory1
+        let s = ColorSurfaces.published
         for (fg, a, bg, want) in [(SRGB.black, 0.05, s.light.canvas, s.light.meetingFill),
                                   (SRGB.white, 0.06, s.dark.canvas, s.dark.meetingFill)] {
             let got = M.composite(fg, alpha: a, over: bg)
