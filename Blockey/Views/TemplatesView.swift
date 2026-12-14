@@ -4,7 +4,7 @@ import SwiftData
 /// Templates, and which day of the week each one belongs to.
 ///
 /// The weekday assignment is what turns the morning pass into a single tap:
-/// Today already knows which template is yours, so the button says "Stamp
+/// Today already knows which template is yours, so the button says "Add my
 /// Workday" rather than asking you to choose.
 struct TemplatesView: View {
     @Environment(\.modelContext) private var context
@@ -40,7 +40,7 @@ struct TemplatesView: View {
                     }
                 }
 
-                Section("Templates") {
+                Section {
                     ForEach(templates) { template in
                         NavigationLink {
                             TemplateEditor(template: template)
@@ -59,6 +59,12 @@ struct TemplatesView: View {
                         isAddingTemplate = true
                     } label: {
                         Label("New template", systemImage: "plus")
+                    }
+                } header: {
+                    Text("Templates")
+                } footer: {
+                    if templates.contains(where: { $0.name == "Workday" || $0.name == "Weekend" }) {
+                        Text("Workday and Weekend are examples. Edit them or make your own.")
                     }
                 }
             }
@@ -121,6 +127,7 @@ struct TemplatesView: View {
 struct TemplateEditor: View {
     @Bindable var template: DayTemplate
     @Environment(\.modelContext) private var context
+    @Environment(\.categoryCatalog) private var catalog
 
     var body: some View {
         List {
@@ -134,7 +141,7 @@ struct TemplateEditor: View {
                         TemplateRowEditor(row: row)
                     } label: {
                         HStack(spacing: 10) {
-                            CategoryGlyph(category: row.category)
+                            CategoryGlyph(style: catalog.style(row.categorySlug))
                                 .frame(width: 24)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(row.title)
@@ -157,7 +164,7 @@ struct TemplateEditor: View {
             Section {
                 EmptyView()
             } footer: {
-                Text("When you stamp this template, anything that collides with a real meeting moves to the next free slot. If nothing fits, it goes to your inbox instead of being dropped.")
+                Text("When you add this template to a day, anything that clashes with a meeting moves to the next free slot. If nothing fits, it goes to your inbox instead of being dropped.")
             }
         }
         .navigationTitle(template.name.isEmpty ? "Template" : template.name)
@@ -171,9 +178,11 @@ struct TemplateEditor: View {
     private func addRow() {
         // Start the new row after the last one, so building a day is sequential.
         let start = template.orderedRows.last.map { $0.startMinuteOfDay + $0.durationMinutes } ?? 9 * 60
-        let row = TemplateRow(title: "New block",
+        // Nobody chose a category, so not an archived one ("not offered for new work", UI spec 1.2).
+        let row = TemplateRow(title: DefaultTitles.newBlock,
                               startMinuteOfDay: min(start, 23 * 60),
-                              durationMinutes: 60)
+                              durationMinutes: 60,
+                              categoryRaw: catalog.defaultSlugForNewWork)
         row.template = template
         context.insert(row)
     }
@@ -195,21 +204,14 @@ struct TemplateRowEditor: View {
                 DatePicker("Starts", selection: startBinding, displayedComponents: .hourAndMinute)
                 Stepper("\(row.durationMinutes) minutes", value: $row.durationMinutes, in: 5...480, step: 5)
             }
-            Section("Category") {
-                Picker("Category", selection: categoryBinding) {
-                    ForEach(BlockCategory.allCases) { option in
-                        Text(option.labelled).tag(option)
-                    }
-                }
-                .pickerStyle(.menu)
-            }
+            CategoryPickerSection(selection: categoryBinding)
         }
         .navigationTitle("Block")
         .navigationBarTitleDisplayMode(.inline)
     }
 
     /// Template times are wall-clock minutes, not dates — they get applied to
-    /// whatever day you stamp. The picker needs a Date, so this maps between
+    /// whatever day you add them to. The picker needs a Date, so this maps between
     /// them against an arbitrary reference day.
     private var startBinding: Binding<Date> {
         Binding {
@@ -221,7 +223,9 @@ struct TemplateRowEditor: View {
         }
     }
 
-    private var categoryBinding: Binding<BlockCategory> {
-        Binding { row.category } set: { row.category = $0 }
+    /// The row stores a non-optional slug; the picker's binding is optional so the block sheet
+    /// can share it. A nil can only come from the picker's own no-op rule, so it is ignored.
+    private var categoryBinding: Binding<String?> {
+        Binding { row.categorySlug } set: { if let slug = $0 { row.categorySlug = slug } }
     }
 }

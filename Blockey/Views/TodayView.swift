@@ -2,10 +2,12 @@ import SwiftUI
 import SwiftData
 
 /// The whole app, really: one day, what is fixed, what you have blocked, and
-/// the two actions that fill the rest — stamp a template, place a task.
+/// the actions that fill the rest: tap free time (or "Add a block") to put a block there,
+/// add a template ("Add my Workday"), or open the inbox to place a saved task.
 struct TodayView: View {
     @Environment(CalendarService.self) private var calendars
     @Environment(\.modelContext) private var context
+    @Environment(\.categoryCatalog) private var catalog
 
     @Query(sort: [SortDescriptor(\TaskItem.sortIndex), SortDescriptor(\TaskItem.createdAt)])
     private var tasks: [TaskItem]
@@ -18,6 +20,12 @@ struct TodayView: View {
     @AppStorage(SettingsKey.hiddenCalendarIDs) private var hiddenCalendarsRaw = ""
     @AppStorage(SettingsKey.alarmEnabled) private var alarmEnabled = false
     @AppStorage(SettingsKey.alarmMinutesBefore) private var alarmMinutesBefore = 5
+    @AppStorage(SettingsKey.skipPlanPreview) private var skipPlanPreview = false
+    @AppStorage(SettingsKey.hasSeededTemplates) private var hasSeededTemplates = false
+    @AppStorage(SettingsKey.hasSeenStarterTemplatesNote) private var hasSeenStarterNote = false
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverRunning
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var selectedDate = Date()
     @State private var contents = DayContents()
@@ -25,10 +33,22 @@ struct TodayView: View {
     @State private var selectedBlock: Block?
     @State private var sheet: Sheet?
     @State private var inboxDetent: PresentationDetent = .medium
-    @State private var banner: Banner?
+    @State private var banner: PlanBanner?
+    /// Held while the plan sheet dismisses, then shown, so the sheet's own animation does not
+    /// swallow the first moments of a message the user needs to read.
+    @State private var pendingBanner: PlanBanner?
+    /// The preview the plan sheet opens with.
+    @State private var planDraft: StampPreview?
     @State private var now = Date()
-    @State private var isConfirmingRestamp = false
+    /// Nil until first computed, so the first load is never announced (issue #7).
+    @State private var streak: StreakSummary?
     @State private var isConfirmingClear = false
+    /// The New block sheet, when it is up. Its own item rather than a case of `Sheet`, which has
+    /// no payload to carry the start time. Never set while `sheet` or `selectedBlock` is: two
+    /// `.sheet(item:)` on one view are not reliably presented together.
+    @State private var newBlockRequest: NewBlockRequest?
+    /// Bumped when a tap on free time opens the sheet, to fire the light haptic the drag uses.
+    @State private var tapFeedback = 0
 
     private let clock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
     private var calendar: Calendar { .current }
@@ -37,14 +57,15 @@ struct TodayView: View {
     private static let armedDetent = PresentationDetent.height(112)
 
     private enum Sheet: String, Identifiable {
-        case inbox, templates, settings
+        case inbox, templates, settings, plan
         var id: String { rawValue }
     }
 
-    private struct Banner: Identifiable, Equatable {
-        let id = UUID()
-        let text: String
-        var isWarning = false
+    /// What the banner timer is waiting on. A new key restarts the wait, which is how pausing
+    /// (and resuming with a full lifetime) works.
+    private struct BannerTimerKey: Hashable {
+        let id: UUID?
+        let isPaused: Bool
     }
 
     // MARK: Derived state
@@ -59,38 +80,54 @@ struct TodayView: View {
     /// The part of the window still ahead of you.
     ///
     /// Planning is always forward-looking: counting this morning's elapsed
-    /// hours as "free", or offering them as slots, is just wrong by lunchtime.
+    /// hours as "free", or offering them as slots, is just wrong by lunchtime. On a day that has
+    /// passed it is empty, so the tap, Fill day and Place all refuse it without a special case.
     private var plannableWindow: TimeRange {
-        guard isToday else { return window }
-        return TimeRange(start: max(window.start, now), end: max(window.start, window.end))
+        DaySchedule.plannableWindow(window: window, selectedDate: selectedDate, now: now, calendar: calendar)
+    }
+
+    /// Before today, by the same clock `plannableWindow` uses (`now`, which the demo pins).
+    private var isPastDay: Bool {
+        calendar.startOfDay(for: selectedDate) < calendar.startOfDay(for: now)
+    }
+
+    /// Free stretches a block can start in. 15 minutes is the shortest block a tap creates.
+    private var openGaps: [TimeRange] {
+        DaySchedule.gaps(busy: contents.busy, within: plannableWindow,
+                         minimumDuration: DaySchedule.minimumTapDuration)
+    }
+
+    /// Where "Add a block" puts the block: the first free quarter hour, never an overlap. Nil
+    /// means the day is full, and the button says so instead of inventing a time.
+    private var firstFreeSlot: (start: Date, room: TimeInterval)? {
+        DaySchedule.firstFreeSlot(busy: contents.busy, plannableWindow: plannableWindow,
+                                  snapMinutes: snapMinutes, calendar: calendar)
+    }
+
+    /// Whether anything else owns the screen. A free-time tap or "Add a block" while armed, or
+    /// while any sheet is up, does nothing (spec 2.3).
+    private var canOpenNewBlock: Bool {
+        armedTask == nil && sheet == nil && selectedBlock == nil && newBlockRequest == nil
     }
 
     /// Blocks whose token is gone, so Blockey can no longer tell whether they
     /// came from a task. Theirs is the one case "back to the inbox" cannot
     /// honour, and the only way work is lost for good.
+    ///
+    /// Only blocks the clear will actually delete count: a block Blockey cannot edit survives it.
     private var untaggedBlocks: Int {
-        contents.blocks.filter { $0.token == nil }.count
+        contents.blocks.filter { $0.isEditable && $0.token == nil }.count
+    }
+
+    /// What "Clear the day" deletes. Blocks Blockey cannot edit survive it, so they are not counted.
+    private var editableBlockCount: Int {
+        contents.blocks.filter(\.isEditable).count
     }
 
     private var clearWarning: String {
         let promise = "Anything you placed from the inbox goes back to the inbox."
         guard untaggedBlocks > 0 else { return promise }
-        return promise + " " + untaggedLossSentence
-    }
-
-    /// Replacing clears the day first, so it carries the same risk and says so.
-    private var restampWarning: String {
-        let base = "Replacing clears every block on \(weekdayName) \u{2014} including ones you placed by hand \u{2014} and stamps the template fresh. Adding keeps them and plans around them."
-        guard untaggedBlocks > 0 else { return base }
-        return base + " " + untaggedLossSentence
-    }
-
-    /// Said wherever blocks are about to be deleted: a block with no token
-    /// cannot be traced back to a task, so it cannot be put back.
-    private var untaggedLossSentence: String {
-        untaggedBlocks == 1
-            ? "One block has lost its Blockey tag, so it cannot be returned \u{2014} this deletes it for good."
-            : "\(untaggedBlocks) blocks have lost their Blockey tag, so they cannot be returned \u{2014} this deletes them for good."
+        return promise + " " + PlanCopy.untaggedLoss(count: untaggedBlocks)
     }
 
     private var visibleRange: TimeRange {
@@ -140,6 +177,40 @@ struct TodayView: View {
         selectedDate.formatted(.dateTime.weekday(.wide))
     }
 
+    /// "today", "tomorrow" or "Monday", for use after "for".
+    private var dayPhrase: String {
+        StampPreview.dayPhrase(for: selectedDate, now: now, calendar: calendar)
+    }
+
+    /// Whether a banner timer should hold still: under VoiceOver (the banner stays until it is
+    /// dismissed), and while a sheet other than the inbox covers the banner (Q7). The inbox
+    /// shows its own copy, so it does not pause. The New block sheet covers it too.
+    private var isBannerTimerPaused: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        if DemoScenario.holdsBanner { return true }
+        #endif
+        return voiceOverRunning || selectedBlock != nil || newBlockRequest != nil
+            || (sheet != nil && sheet != .inbox)
+    }
+
+    /// The first-launch card: only for people who were handed the sample templates and have
+    /// not answered it, while Workday still exists to be shown. Not on a day that has passed:
+    /// it sells "add it to a day", which that day no longer accepts, and it would sit above
+    /// "This day has passed."
+    private var showsStarterCard: Bool {
+        hasSeededTemplates && !hasSeenStarterNote && armedTask == nil && !isPastDay
+            && templates.contains { $0.name == "Workday" }
+    }
+
+    /// Whether Fill day would place anything. First-fit goes task by task, so if no task fits
+    /// on its own against the day as it stands, none fits at all.
+    private var fillFitCount: Int {
+        openTasks.filter { task in
+            !DaySchedule.gaps(busy: contents.busy, within: plannableWindow,
+                              minimumDuration: task.duration).isEmpty
+        }.count
+    }
+
     // MARK: Body
 
     var body: some View {
@@ -153,7 +224,7 @@ struct TodayView: View {
                 // room for the bar, instead of hiding the last hour behind it.
                 .safeAreaInset(edge: .bottom, spacing: 0) { actionArea }
         }
-        .sheet(item: $sheet) { destination in
+        .sheet(item: $sheet, onDismiss: showPendingBanner) { destination in
             switch destination {
             case .inbox:
                 InboxTray(
@@ -165,7 +236,15 @@ struct TodayView: View {
                         // pass, and the timeline stays reachable behind it.
                         withAnimation { inboxDetent = Self.armedDetent }
                     },
-                    onFillDay: fillDay
+                    onFillDay: fillDay,
+                    banner: banner,
+                    onUndo: undoBanner,
+                    onDismissBanner: dismissBanner,
+                    isCompact: inboxDetent == Self.armedDetent,
+                    placeAllTitle: PlanCopy.placeAllTitle(count: openTasks.count, fitting: fillFitCount,
+                                                          dayPhrase: dayPhrase),
+                    canFill: fillFitCount > 0,
+                    fillReason: PlanCopy.placeAllReason(isToday: isToday, dayPhrase: dayPhrase)
                 )
                 .presentationDetents([Self.armedDetent, .medium, .large], selection: $inboxDetent)
                 .presentationBackgroundInteraction(.enabled(upThrough: .medium))
@@ -173,27 +252,48 @@ struct TodayView: View {
                 TemplatesView()
             case .settings:
                 SettingsView()
+            case .plan:
+                if let draft = planDraft {
+                    PlanSheet(initial: draft,
+                              template: templateForToday.map { StampTemplate($0) },
+                              inputs: planInputs,
+                              openTasks: openTasks,
+                              ownBlocks: contents.blocks,
+                              onWritten: { result in
+                                  reload()
+                                  // The starter card's job ("add it with one tap") is done.
+                                  hasSeenStarterNote = true
+                                  pendingBanner = stampBanner(result)
+                                  sheet = nil
+                              },
+                              onEditTemplate: { sheet = .templates },
+                              onTryTomorrow: { shiftDay(1) })
+                }
             }
         }
         .sheet(item: $selectedBlock) { block in
             BlockDetailSheet(
                 block: block,
                 onSave: { title, range, category in
-                    perform { try calendars.update(block, title: title, range: range, category: category) }
+                    perform { try calendars.update(block, title: title, range: range, categorySlug: category) }
                 },
                 onDelete: { perform { try calendars.delete(block) } },
                 onReturnToInbox: { returnToInbox(block) }
             )
             .presentationDetents([.medium])
         }
-        .confirmationDialog(restampTitle, isPresented: $isConfirmingRestamp, titleVisibility: .visible) {
-            Button("Replace with the template", role: .destructive) { replaceWithTemplate() }
-            Button("Add the template on top") { applyTemplate() }
-            Button("Cancel", role: .cancel) { }
-        } message: {
-            Text(restampWarning)
+        .sheet(item: $newBlockRequest, onDismiss: showPendingBanner) { request in
+            NewBlockSheet(request: request,
+                          dayLabel: isToday ? "Today" : weekdayName,
+                          dayPhrase: dayPhrase,
+                          // Nobody chose a category, so not one that is archived
+                          // ("not offered for new work", UI spec 1.2).
+                          defaultCategory: catalog.defaultSlugForNewWork,
+                          makeInputs: { planInputs },
+                          onAdded: newBlockAdded)
         }
-        .confirmationDialog("Clear \(contents.blocks.count) block\(contents.blocks.count == 1 ? "" : "s")?",
+        .sensoryFeedback(.impact(weight: .light), trigger: tapFeedback)
+        .confirmationDialog("Clear \(editableBlockCount) block\(editableBlockCount == 1 ? "" : "s")?",
                             isPresented: $isConfirmingClear, titleVisibility: .visible) {
             Button("Clear the day", role: .destructive) { clearDay() }
             Button("Cancel", role: .cancel) { }
@@ -207,15 +307,48 @@ struct TodayView: View {
             if DemoScenario.isRequested {
                 DemoScenario.apply(calendars: calendars, context: context, on: selectedDate)
             }
+            if let offset = DemoScenario.dayOffset,
+               let moved = calendar.date(byAdding: .day, value: offset, to: selectedDate) {
+                selectedDate = moved
+            }
             #endif
             reload()
             scheduleSigningReminder()
             #if DEBUG && targetEnvironment(simulator)
             if DemoScenario.shouldStamp {
                 try? await _Concurrency.Task.sleep(for: .milliseconds(600))
-                stampTemplate()
+                demoStamp()
+            }
+            if DemoScenario.wantsPlanSheet {
+                // The template query has not landed yet on a cold launch without `-blockeyStamp`.
+                try? await _Concurrency.Task.sleep(for: .milliseconds(600))
+                demoOpenPlanSheet()
+            }
+            if DemoScenario.wantsSettings { sheet = .settings }
+            if let title = DemoScenario.openBlockTitle {
+                try? await _Concurrency.Task.sleep(for: .milliseconds(800))
+                selectedBlock = contents.blocks.first { $0.title == title }
+            }
+            if DemoScenario.wantsInbox {
+                inboxDetent = .medium
+                sheet = .inbox
+            }
+            if DemoScenario.wantsNewBlock {
+                try? await _Concurrency.Task.sleep(for: .milliseconds(800))
+                openNewBlockFromBar()
             }
             #endif
+        }
+        // Once per banner id. Announcing from the banner view would repeat it whenever the
+        // inbox tray, which shows a copy, opens.
+        .onChange(of: banner?.id) { _, _ in
+            if let banner { AccessibilityNotification.Announcement(banner.text).post() }
+        }
+        .task(id: BannerTimerKey(id: banner?.id, isPaused: isBannerTimerPaused)) {
+            guard let current = banner, !isBannerTimerPaused else { return }
+            try? await _Concurrency.Task.sleep(for: .seconds(current.lifetime))
+            guard !_Concurrency.Task.isCancelled else { return }
+            withAnimation { if banner?.id == current.id { banner = nil } }
         }
         .onChange(of: selectedDate) { _, _ in reload() }
         .onChange(of: calendars.revision) { _, _ in reload() }
@@ -224,15 +357,52 @@ struct TodayView: View {
             if DemoScenario.overrideNow != nil { return }
             #endif
             now = tick
+            refreshStreak()
         }
     }
 
-    private var restampTitle: String {
-        let count = contents.blocks.count
-        return "\(weekdayName) already has \(count) block\(count == 1 ? "" : "s")"
+    // MARK: Header
+
+    /// The day's name. The streak used to sit beside it; the owner moved it to the top left of the
+    /// navigation bar, directly under the status bar clock (see `toolbarContent`), so this line
+    /// is only the title again.
+    private var titleLine: some View {
+        Text(isToday ? "Today" : selectedDate.formatted(.dateTime.weekday(.wide)))
+            .font(.headline)
     }
 
-    // MARK: Header
+    /// Not a button. Colour is never the only signal: the symbol and the words differ by state.
+    private func streakLabel(_ badge: StreakCopy.Badge) -> some View {
+        let isActive: Bool = { if case .active = badge { return true } else { return false } }()
+        return Label {
+            Text(badge.text)
+                .foregroundStyle(isActive ? .primary : .secondary)
+        } icon: {
+            Image(systemName: isActive ? "flame.fill" : "flame")
+                .foregroundStyle(isActive ? Color.orange : Color.secondary)
+        }
+        .font(.caption.weight(.medium))
+        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+        .fixedSize(horizontal: false, vertical: true)
+        .contentTransition(.opacity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(badge.accessibility)
+    }
+
+    /// Recomputed wherever it can change: reload (every add path calls it), and the day tick.
+    private func refreshStreak() {
+        let old = streak
+        let new = StreakStore(context: context, calendar: calendar).summary(now: now)
+        guard new != old else { return }
+        if reduceMotion {
+            streak = new
+        } else {
+            withAnimation(.easeInOut(duration: 0.25)) { streak = new }
+        }
+        if voiceOverRunning, StreakCopy.shouldAnnounce(from: old, to: new) {
+            AccessibilityNotification.Announcement(StreakCopy.incrementAnnouncement(new.current)).post()
+        }
+    }
 
     private var dayHeader: some View {
         VStack(spacing: 0) {
@@ -246,17 +416,16 @@ struct TodayView: View {
                 .accessibilityLabel("Previous day")
 
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(isToday ? "Today" : selectedDate.formatted(.dateTime.weekday(.wide)))
-                        .font(.headline)
+                    titleLine
                     Text(summaryLine)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 }
                 Spacer()
 
                 if !isToday {
-                    Button("Today") { withAnimation { selectedDate = .now } }
+                    Button("Today") { goToToday() }
                         .font(.subheadline.weight(.medium))
                         .buttonStyle(.bordered)
                         .controlSize(.small)
@@ -280,21 +449,23 @@ struct TodayView: View {
     }
 
     private var summaryLine: String {
-        let free = DaySchedule.gaps(busy: contents.busy, within: plannableWindow, minimumDuration: 15 * 60)
-            .reduce(0) { $0 + $1.duration }
+        let free = openGaps.reduce(0) { $0 + $1.duration }
         let hours = free / 3600
         let freeText = hours >= 1
             ? String(format: "%.0fh free", hours.rounded())
             : "\(Int(free / 60)) min free"
 
-        if contents.blocks.isEmpty, !contents.fixed.isEmpty, let template = templateForToday {
-            return "Your meetings are in. Stamp “\(template.name)” to fill the rest."
+        // A day that has passed has no plannable time, so "0 min free" would be noise, and
+        // "add your Workday" advice would point at something the day no longer accepts.
+        if contents.blocks.isEmpty, !contents.fixed.isEmpty, let template = templateForToday, !isPastDay {
+            return "Your meetings are in. Add your \(template.name) to fill the rest."
         }
         if contents.blocks.isEmpty {
-            return "Nothing blocked · \(freeText)"
+            return isPastDay ? "Nothing blocked" : "Nothing blocked · \(freeText)"
         }
         let count = contents.blocks.count
-        return "\(count) block\(count == 1 ? "" : "s") · \(freeText)"
+        let blocksText = "\(count) block\(count == 1 ? "" : "s")"
+        return isPastDay ? blocksText : "\(blocksText) · \(freeText)"
     }
 
     private var allDayBanner: some View {
@@ -319,12 +490,15 @@ struct TodayView: View {
             blocks: contents.blocks,
             fixed: contents.fixed,
             candidateGaps: candidateGaps,
+            // The candidate slots speak for themselves while armed.
+            openGaps: armedTask == nil && !isPastDay ? openGaps : [],
             armedDuration: armedTask?.duration,
             now: now,
             snapMinutes: snapMinutes,
             calendar: calendar,
             onSelectBlock: { if armedTask == nil { selectedBlock = $0 } },
             onPlace: { place(armedTask, at: $0) },
+            onTapFreeTime: tapFreeTime,
             onMove: { block, range in
                 perform { try calendars.update(block, range: range) }
             }
@@ -336,17 +510,21 @@ struct TodayView: View {
     /// ruler is already doing useful work and a card would be in the way.
     @ViewBuilder
     private var emptyDayCard: some View {
-        if contents.isEmpty && armedTask == nil {
+        // Not on a day that has passed: the card sells actions the day no longer accepts.
+        if contents.isEmpty && armedTask == nil && !isPastDay {
             VStack(spacing: 7) {
                 EmojiIllustration(emoji: "\u{1F5D3}\u{FE0F}", symbolName: "calendar")
                     .padding(.bottom, 2)
                 if let template = templateForToday {
                     Text("Nothing planned yet")
                         .font(.headline)
-                    Text("Stamp “\(template.name)” to lay down your usual day, then drop anything else into the gaps.")
+                    Text("Add your \(template.name) for a ready-made day, then tap any free time to add more.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
+                    Button("See what\u{2019}s in \(template.name)") { sheet = .templates }
+                        .buttonStyle(.bordered)
+                        .padding(.top, 2)
                 } else {
                     Text("No template for \(weekdayName)s yet")
                         .font(.headline)
@@ -354,9 +532,12 @@ struct TodayView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
+                    Text("Or tap any free time to add a block.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
                     Button("Set up a template") { sheet = .templates }
                         .buttonStyle(.bordered)
-                        .controlSize(.small)
                         .padding(.top, 2)
                 }
             }
@@ -364,24 +545,24 @@ struct TodayView: View {
             .frame(maxWidth: 320)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
             .padding(.horizontal, 28)
-            .allowsHitTesting(templateForToday == nil)
         }
     }
 
     // MARK: Action area
 
     private var actionArea: some View {
-        VStack(spacing: 8) {
-            bannerView
+        VStack(spacing: Spacing.xs) {
+            if showsStarterCard { starterCard }
+            // The inbox tray shows its own copy, so VoiceOver never meets two Undo buttons.
+            if sheet != .inbox { bannerView }
             if let armedTask {
                 armedBar(for: armedTask)
             } else {
                 defaultBar
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-        .padding(.bottom, 6)
+        .padding(.horizontal, Spacing.pageMargin)
+        .padding(.vertical, Spacing.xs)
         .background(.bar)
     }
 
@@ -418,72 +599,171 @@ struct TodayView: View {
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
+    @ViewBuilder
     private var defaultBar: some View {
-        HStack(spacing: 10) {
-            Button {
-                stampTemplate()
-            } label: {
-                Label(templateForToday.map { "Stamp “\($0.name)”" } ?? "Set up a template",
-                      systemImage: "square.stack.3d.up.fill")
-                    .font(.subheadline.weight(.medium))
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
+        if isPastDay { pastDayBar } else { plannableBar }
+    }
 
-            Button {
-                inboxDetent = .medium
-                sheet = .inbox
-            } label: {
-                Label(openTasks.isEmpty ? "Inbox" : "\(openTasks.count)",
-                      systemImage: openTasks.isEmpty ? "tray" : "tray.full.fill")
-                    .font(.subheadline.weight(.medium))
+    /// Add a block (the way in when you do not want to aim at the timeline) beside the template.
+    /// Stacked at accessibility sizes, where the two buttons cannot share a line.
+    @ViewBuilder
+    private var plannableBar: some View {
+        let slot = firstFreeSlot
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: Spacing.xs))
+            : AnyLayout(HStackLayout(spacing: Spacing.xs))
+        VStack(spacing: Spacing.xs) {
+            if slot == nil { noFreeTimeLine }
+            layout {
+                Button {
+                    openNewBlockFromBar()
+                } label: {
+                    Label("Add a block", systemImage: "plus")
+                        .typeRole(.control)
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                        .minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(slot == nil)
+
+                Button {
+                    addTemplate()
+                } label: {
+                    Label(templateForToday.map { "Add my \($0.name)" } ?? "Set up a template",
+                          systemImage: "square.stack.3d.up.fill")
+                        .typeRole(.control)
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                        .minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
             }
-            .buttonStyle(.bordered)
-            .accessibilityLabel(openTasks.isEmpty ? "Inbox, empty" : "Inbox, \(openTasks.count) tasks")
         }
         .controlSize(.large)
     }
 
-    /// Material-backed with a semantic tint rather than white-on-orange, which
-    /// measured 2.08:1 — unreadable at a glance, and a glance is all a banner gets.
+    /// Full day: no 15 minute gap is left. Today also gets a way forward, because the app knows
+    /// the day is full and would otherwise offer nothing but a disabled button.
+    private var noFreeTimeLine: some View {
+        // Stacked at accessibility sizes, like the bar below it: the sentence and the button
+        // cannot share a line there.
+        let stacked = typeSize.isAccessibilitySize
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.xs))
+            : AnyLayout(HStackLayout(spacing: Spacing.xs))
+        return layout {
+            Text(PlanCopy.noFreeTime(dayPhrase: dayPhrase))
+                .typeRole(.supporting)
+                .fixedSize(horizontal: false, vertical: true)
+            if !stacked { Spacer(minLength: Spacing.xs) }
+            if isToday {
+                Button("Try tomorrow") { shiftDay(1) }
+                    .typeRole(.control)
+                    .frame(minHeight: Spacing.minTap)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// A day that has passed takes no new blocks. "Add my Workday" is hidden here on purpose,
+    /// though no longer because it is the one path that could write into the past: the planner
+    /// now refuses to stamp such a day (`StampRefusal.dayHasPassed`). A button that can only
+    /// answer "nothing was added" is noise, so the view still does not offer it.
+    private var pastDayBar: some View {
+        VStack(spacing: Spacing.xs) {
+            Text(PlanCopy.dayHasPassed).typeRole(.supporting)
+            Button {
+                goToToday()
+            } label: {
+                Text("Back to today")
+                    .typeRole(.control)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+        }
+    }
+
     @ViewBuilder
     private var bannerView: some View {
         if let banner {
-            HStack(spacing: 7) {
-                Group {
-                    if Emoji.isSupported {
-                        Text(banner.isWarning ? "\u{26A0}\u{FE0F}" : "\u{2705}")
-                    } else {
-                        Image(systemName: banner.isWarning ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                    }
+            PlanBannerView(banner: banner,
+                           onUndo: undoBanner,
+                           onDismiss: dismissBanner,
+                           onAction: { openInboxFromBanner() })
+        }
+    }
+
+    private var starterCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("We added a sample Workday for Mon\u{2013}Fri.")
+                .font(.subheadline.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+            Text("Add it to a day with one tap. Change it any time.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                Button("Keep") { hasSeenStarterNote = true }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    .accessibilityHint("Hides this note")
+                Button("Edit") {
+                    hasSeenStarterNote = true
+                    // The list, not the Workday editor (Q4): the editor needs a navigation
+                    // push the sheet cannot be handed yet.
+                    sheet = .templates
                 }
-                .font(.caption)
-                Text(banner.text)
-                    .font(.footnote.weight(.medium))
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(banner.isWarning ? Color.orange : Color.primary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 11))
-            .transition(.move(edge: .bottom).combined(with: .opacity))
-            .onTapGesture { withAnimation { self.banner = nil } }
-            .task(id: banner.id) {
-                // Warnings linger: an error that disappears in 2.6 seconds may
-                // as well not have been shown.
-                try? await _Concurrency.Task.sleep(for: .seconds(banner.isWarning ? 7 : 2.6))
-                withAnimation { self.banner = nil }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .accessibilityHint("Opens your templates")
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+        // Top left, directly under the status bar clock. Today only, and only when there is a
+        // streak to show (`StreakCopy.badge` is nil for none or broken). Not a button, so it
+        // takes no tap target from the bar.
+        // The condition sits outside the item so a day with no streak adds no item at all, not an
+        // empty glass capsule (only a device can confirm the capsule is gone).
+        if isToday, let badge = streak.flatMap(StreakCopy.badge(for:)) {
+            ToolbarItem(placement: .topBarLeading) {
+                // A navigation bar shows a Label as its icon only. The words carry the state
+                // (colour is never the only signal), so ask for both.
+                streakLabel(badge).labelStyle(.titleAndIcon)
+                    // The bar sizes a leading item for an icon and truncates the words to an
+                    // ellipsis; let it take the width the text needs. At accessibility sizes
+                    // shrink instead, so a long label cannot push the trailing buttons off.
+                    .fixedSize(horizontal: true, vertical: true)
+                    .minimumScaleFactor(typeSize.isAccessibilitySize ? 0.6 : 1)
+            }
+        }
+        // Beside More, in the slot the old `+` left. In the bar and not in a menu, so the count
+        // is always visible and "never opened it" can be judged by the badge alone.
         ToolbarItem(placement: .topBarTrailing) {
-            Button { addBlock() } label: { Image(systemName: "plus") }
-                .accessibilityLabel("New block")
+            Button {
+                // Already open means inert: the tray is on top of this button anyway.
+                guard sheet != .inbox else { return }
+                inboxDetent = .medium
+                sheet = .inbox
+            } label: {
+                HStack(spacing: Spacing.xxs) {
+                    Image(systemName: InboxBadge.symbol(count: openTasks.count))
+                    if let count = InboxBadge.countText(openTasks.count) {
+                        Text(count).typeRole(.label)
+                    }
+                }
+                .frame(minWidth: Spacing.minTap, minHeight: Spacing.minTap)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel(InboxBadge.accessibilityLabel(count: openTasks.count))
+            .accessibilityHint(InboxBadge.hint)
         }
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
@@ -515,8 +795,21 @@ struct TodayView: View {
         withAnimation { selectedDate = next }
     }
 
+    private func goToToday() {
+        withAnimation { selectedDate = .now }
+    }
+
     private func reload() {
+        seedStreakIfNeeded()
         contents = calendars.contents(for: selectedDate, ignoring: hiddenCalendarIDs, calendar: calendar)
+        refreshStreak()
+    }
+
+    /// One-time, flag-guarded: counts the days Blockey events were already created on (issue #7).
+    /// Cheap after the first success. Retried while calendar access is not granted yet.
+    private func seedStreakIfNeeded() {
+        StreakStore(context: context, calendar: calendar)
+            .seedIfNeeded(now: .now) { calendars.blockCreationDates(since: $0, calendar: calendar) }
     }
 
     private func disarm() {
@@ -536,132 +829,152 @@ struct TodayView: View {
     }
 
     private func show(_ text: String, warning: Bool = false) {
-        withAnimation { banner = Banner(text: text, isWarning: warning) }
+        withAnimation { banner = PlanBanner(text: text, isWarning: warning) }
     }
 
-    private func nextInboxSortIndex() -> Int {
-        (openTasks.map(\.sortIndex).min() ?? 0) - 1
+    private func dismissBanner() {
+        withAnimation { banner = nil }
     }
 
-    private func addBlock() {
-        let length = TimeInterval(30 * 60)
-        let gaps = DaySchedule.gaps(busy: contents.busy, within: plannableWindow, minimumDuration: length)
-        let fallback = DaySchedule.snap(isToday ? now : window.start, toMinutes: snapMinutes, calendar: calendar)
-        let start = DaySchedule.firstFit(duration: length, in: gaps)?.start ?? fallback
-        do {
-            let block = try calendars.createBlock(title: "New block",
-                                                  range: TimeRange(start: start, duration: length),
-                                                  category: .deepWork,
-                                                  alarmMinutesBefore: alarmEnabled ? alarmMinutesBefore : nil)
-            reload()
-            selectedBlock = block
-        } catch {
-            show(error.localizedDescription, warning: true)
+    private func showPendingBanner() {
+        planDraft = nil
+        guard let pending = pendingBanner else { return }
+        pendingBanner = nil
+        present(pending)
+    }
+
+    /// Shows `incoming` unless it is advisory and a banner with an Undo is up (see
+    /// `PlanBanner.keepingUndo`). Of the two ways to protect that Undo (keep it alive beside the
+    /// new message, or let the new message wait) this one drops the advisory text, because it
+    /// repeats what the screen already shows and a second row would crowd the bar. VoiceOver
+    /// users still hear it: nothing else will say it, since no banner id changes.
+    private func present(_ incoming: PlanBanner) {
+        guard let shown = PlanBanner.presenting(incoming, over: banner) else {
+            if voiceOverRunning { AccessibilityNotification.Announcement(incoming.text).post() }
+            return
         }
+        withAnimation { banner = shown }
+    }
+
+    private func openInboxFromBanner() {
+        // The banner stays, and with it any Undo record: the tray shows the same banner
+        // (`withoutAction`), and its timer keeps running because the inbox does not pause it.
+        // At the armed detent the tray hides the banner, so one arriving there can expire
+        // unseen; accepted, since arming is a deliberate move away from the message.
+        inboxDetent = .medium
+        sheet = .inbox
+    }
+
+    /// Reverses what the banner offered to. On failure nothing has changed, so the same
+    /// record goes back on the banner for another try.
+    private func undoBanner() {
+        guard let record = banner?.undo else { return }
+        do {
+            let outcome = try planner.undo(record)
+            reload()
+            let message = outcome.message
+            withAnimation {
+                banner = PlanBanner(text: message.text, isWarning: message.isWarning, afterUndo: true)
+            }
+        } catch {
+            withAnimation {
+                banner = PlanBanner(text: "Couldn\u{2019}t undo. Nothing was changed. Try again.",
+                                    isWarning: true, undo: record)
+            }
+        }
+    }
+
+    private func stampBanner(_ result: StampResult) -> PlanBanner {
+        let message = result.message(day: dayPhrase)
+        return PlanBanner(text: message.text,
+                          isWarning: message.isWarning,
+                          undo: result.undo,
+                          action: result.toInbox > 0 ? .openInbox : nil)
+    }
+
+    // MARK: New block
+
+    /// "Add a block": the first free slot, or nothing. The button is disabled when there is none,
+    /// so the guard is for the demo flag and a stale tap.
+    private func openNewBlockFromBar() {
+        guard canOpenNewBlock, !isPastDay, let slot = firstFreeSlot else { return }
+        newBlockRequest = NewBlockRequest(start: slot.start, room: slot.room)
+    }
+
+    /// A tap on the timeline. `DaySchedule.resolveTap` decides where the block starts and how
+    /// much room it has, or why not; this only routes the answer.
+    private func tapFreeTime(at tapped: Date) {
+        // `FreeTimeTap` checks the day first, then whether anything else owns the screen.
+        switch FreeTimeTap.route(at: tapped, isPastDay: isPastDay, canOpenNewBlock: canOpenNewBlock,
+                                 busy: contents.busy, window: window, plannableWindow: plannableWindow,
+                                 snapMinutes: snapMinutes, calendar: calendar) {
+        case .ignore:
+            break
+        case .openSheet(let start, let room):
+            tapFeedback += 1
+            newBlockRequest = NewBlockRequest(start: start, room: room)
+        case .hint(let text):
+            present(PlanBanner.tapHint(text))
+        }
+    }
+
+    /// The sheet wrote the block. The banner waits for the sheet to finish dismissing, like the
+    /// plan sheet's, and carries no Undo: deleting is two taps from the block sheet.
+    private func newBlockAdded(title: String, start: Date) {
+        reload()
+        pendingBanner = PlanBanner.added(title: title, start: start, dayPhrase: dayPhrase)
+        newBlockRequest = nil
+    }
+
+    /// Everything the planner needs to know about the selected day.
+    private var planInputs: DayPlanInputs {
+        DayPlanInputs(date: selectedDate,
+                      now: now,
+                      isToday: isToday,
+                      window: window,
+                      plannableWindow: plannableWindow,
+                      alarmMinutesBefore: alarmEnabled ? alarmMinutesBefore : nil,
+                      calendar: calendar,
+                      hiddenCalendarIDs: hiddenCalendarIDs)
+    }
+
+    private var planner: DayPlanner {
+        DayPlanner(writer: calendars, context: context)
     }
 
     private func fillDay() {
-        var busy = contents.busy
-        var placed = 0
-        var failed = 0
-
-        for task in openTasks {
-            let gaps = DaySchedule.gaps(busy: busy, within: plannableWindow, minimumDuration: task.duration)
-            guard let slot = DaySchedule.firstFit(duration: task.duration, in: gaps) else { continue }
-            do {
-                try calendars.createBlock(title: task.title,
-                                          range: slot,
-                                          category: task.category,
-                                          sourceTaskID: task.id,
-                                          alarmMinutesBefore: alarmEnabled ? alarmMinutesBefore : nil)
-                busy.append(slot)
-                context.delete(task)
-                placed += 1
-            } catch {
-                // Keep going: one unwritable event should not strand the rest.
-                failed += 1
-            }
-        }
-
+        let result = planner.fillDay(inputs: planInputs, openTasks: openTasks)
         reload()
-        if failed > 0 {
-            show("Placed \(placed), but \(failed) couldn’t be saved to your calendar.", warning: true)
-        } else {
-            show(placed == 0 ? "Nothing fits in the time you have left" : "Placed \(placed) task\(placed == 1 ? "" : "s")",
-                 warning: placed == 0)
+        withAnimation {
+            banner = PlanBanner(text: result.message.text, isWarning: result.message.isWarning,
+                                undo: result.undo)
         }
     }
 
     private func place(_ task: TaskItem?, at start: Date) {
         guard let task else { return }
         do {
-            try calendars.createBlock(title: task.title,
-                                      range: TimeRange(start: start, duration: task.duration),
-                                      category: task.category,
-                                      sourceTaskID: task.id,
-                                      alarmMinutesBefore: alarmEnabled ? alarmMinutesBefore : nil)
-            // The inbox holds only unscheduled work, so a placed task leaves it.
-            // Unscheduling recreates it — symmetric, and there is never a task
-            // and a block representing the same thing at once.
-            context.delete(task)
+            let result = try planner.place(task, at: start, inputs: planInputs)
             disarm()
             reload()
-            show("Blocked \(start.formatted(date: .omitted, time: .shortened))")
+            showPlan(result.message)
         } catch {
             show(error.localizedDescription, warning: true)
         }
     }
 
     private func returnToInbox(_ block: Block) {
-        // Delete first. Inserting the task up front would leave the same thing
-        // in the inbox *and* on the calendar if the delete failed.
         do {
-            try calendars.delete(block)
+            let result = try planner.returnToInbox(block, openTasks: openTasks)
+            reload()
+            showPlan(result.message)
         } catch {
             show(error.localizedDescription, warning: true)
-            return
         }
-        context.insert(TaskItem(title: block.title,
-                                estimatedMinutes: Int(block.range.duration / 60),
-                                category: block.category,
-                                sortIndex: nextInboxSortIndex()))
-        reload()
-        show("Returned to inbox")
     }
 
-    /// Deletes the day's blocks, putting anything that came from the inbox back.
-    ///
-    /// Blocks carry their source task in the token, which is what makes this
-    /// non-destructive for work the user typed: template-stamped blocks have no
-    /// source and simply go, while placed tasks return to where they came from.
-    /// What clearing a day actually did: how much came back, and how much could
-    /// not. `nil` when the clear itself failed.
-    private struct ClearOutcome {
-        let returned: Int
-        let lost: Int
-    }
-
-    private func clearBlocks() -> ClearOutcome? {
-        do {
-            let removed = try calendars.deleteAllBlocks(on: selectedDate, calendar: calendar)
-            var index = nextInboxSortIndex()
-            var returned = 0
-            for block in removed where block.token?.sourceTaskID != nil {
-                context.insert(TaskItem(title: block.title,
-                                        estimatedMinutes: Int(block.range.duration / 60),
-                                        category: block.category,
-                                        sortIndex: index))
-                index -= 1
-                returned += 1
-            }
-            // Counted from what was deleted, not from `contents`: the view's
-            // copy leaves out declined and cancelled events, which are deleted
-            // all the same, and it can be a fetch behind the store.
-            return ClearOutcome(returned: returned, lost: removed.filter { $0.token == nil }.count)
-        } catch {
-            show(error.localizedDescription, warning: true)
-            return nil
-        }
+    private func showPlan(_ message: PlanMessage) {
+        show(message.text, warning: message.isWarning)
     }
 
     /// Asks the calendar to remind the user to re-sign before this build stops
@@ -676,95 +989,67 @@ struct TodayView: View {
     }
 
     private func clearDay() {
-        guard let outcome = clearBlocks() else { return }
-        reload()
-        switch (outcome.returned, outcome.lost) {
-        case (0, 0):
-            show("Day cleared")
-        case (let back, 0):
-            show("Day cleared · \(back) back in the inbox")
-        case (0, let gone):
-            show("Day cleared · \(gone) could not be returned", warning: true)
-        case (let back, let gone):
-            show("Day cleared · \(back) back in the inbox, \(gone) lost", warning: true)
+        do {
+            let result = try planner.clear(inputs: planInputs, openTasks: openTasks)
+            reload()
+            showPlan(result.message)
+        } catch {
+            show(error.localizedDescription, warning: true)
         }
     }
 
-    private func stampTemplate() {
-        guard templateForToday != nil else {
+    /// "Add my Workday". Opens the plan sheet, except when the user has opted out of the
+    /// preview, the day has none of its own blocks, and something would actually be placed.
+    /// Then it writes at once, still through the confirm-time guard, and a plan that moved
+    /// since the preview opens the sheet instead.
+    private func addTemplate() {
+        guard let template = templateForToday else {
             sheet = .templates
             return
         }
-        // Stamping a planned day would quietly double it, and the second set
-        // lands in whatever gaps are left — which reads as a bug rather than a
-        // second stamp. Make the choice explicit.
-        if !contents.blocks.isEmpty {
-            isConfirmingRestamp = true
-            return
-        }
-        applyTemplate()
-    }
+        let stamp = StampTemplate(template)
+        // One fetch for both, so skipping the sheet is decided from the day the plan was made on.
+        let (preview, hasOwnBlocks) = planner.previewWithOwnBlocks(stamp, inputs: planInputs, mode: .keep)
 
-    private func replaceWithTemplate() {
-        guard let outcome = clearBlocks() else { return }
-        reload()
-        // Carried into the stamp banner, which would otherwise overwrite any
-        // mention of blocks that could not be returned to the inbox.
-        applyTemplate(afterClearing: outcome)
-    }
-
-    private func applyTemplate(afterClearing cleared: ClearOutcome? = nil) {
-        guard let template = templateForToday else { return }
-        // The floor, not a narrowed window: the stamper widens its window back
-        // out to cover each row's intended time, so passing `plannableWindow`
-        // here would be undone a few lines into `stamp`. Only `notBefore`
-        // survives that widening. Nil on any day but today, which leaves
-        // stamping a past or future day exactly as it was.
-        let result = TemplateStamper.stamp(items: template.stampItems,
-                                           on: selectedDate,
-                                           busy: contents.busy,
-                                           window: window,
-                                           notBefore: isToday ? now : nil,
-                                           calendar: calendar)
-
-        var created = 0
-        var failures: [TemplateStamper.Item] = []
-
-        for (item, range) in result.scheduled {
+        if skipPlanPreview, !hasOwnBlocks, preview.confirmCount > 0 {
             do {
-                try calendars.createBlock(title: item.title,
-                                          range: range,
-                                          category: template.category(forRowID: item.id),
-                                          alarmMinutesBefore: alarmEnabled ? alarmMinutesBefore : nil)
-                created += 1
+                switch try planner.stamp(stamp, expecting: preview, mode: .keep,
+                                         inputs: planInputs, openTasks: openTasks) {
+                case .written(let result):
+                    reload()
+                    hasSeenStarterNote = true
+                    withAnimation { banner = stampBanner(result) }
+                    return
+                case .stale(let fresh):
+                    planDraft = fresh
+                    sheet = .plan
+                    return
+                }
             } catch {
-                // Carry on rather than break: stopping here used to strand the
-                // remaining rows in neither the calendar nor the inbox.
-                failures.append(item)
+                show(error.localizedDescription, warning: true)
+                return
             }
         }
-
-        // Anything that did not fit — or could not be written — becomes an
-        // inbox task rather than vanishing.
-        var index = nextInboxSortIndex()
-        for item in result.unplaced + failures {
-            context.insert(TaskItem(title: item.title,
-                                    estimatedMinutes: item.durationMinutes,
-                                    category: template.category(forRowID: item.id),
-                                    sortIndex: index,
-                                    droppedFromTemplate: true))
-            index -= 1
-        }
-
-        reload()
-
-        var message = "Stamped \(created) block\(created == 1 ? "" : "s")"
-        if result.movedCount > 0 { message += " · \(result.movedCount) moved to fit" }
-        let toInbox = result.unplaced.count + failures.count
-        if toInbox > 0 { message += " · \(toInbox) to inbox" }
-        if !failures.isEmpty { message += " (\(failures.count) couldn’t be saved)" }
-        let lost = cleared?.lost ?? 0
-        if lost > 0 { message += " · \(lost) lost" }
-        show(message, warning: toInbox > 0 || lost > 0)
+        planDraft = preview
+        sheet = .plan
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    /// `-blockeyPlanSheet`: opens the sheet as a tap on "Add my Workday" would, for screenshots.
+    private func demoOpenPlanSheet() {
+        guard let template = templateForToday else { return }
+        let mode: StampPreview.Mode = DemoScenario.wantsStartOver ? .startOver : .keep
+        planDraft = planner.preview(StampTemplate(template), inputs: planInputs, mode: mode)
+        sheet = .plan
+    }
+
+    /// The demo's `-blockeyStamp` flag: writes straight away, skipping the sheet, so a
+    /// screenshot run needs no taps.
+    private func demoStamp() {
+        guard let template = templateForToday else { return }
+        let result = planner.stamp(StampTemplate(template), inputs: planInputs, openTasks: openTasks)
+        reload()
+        withAnimation { banner = stampBanner(result) }
+    }
+    #endif
 }

@@ -29,7 +29,7 @@ final class CalendarService {
             case .noCalendarAvailable:
                 return "Blockey could not create its calendar. Check that at least one calendar account is enabled in Settings."
             case .eventNotFound:
-                return "That block no longer exists — it may have been deleted in Calendar."
+                return "That block no longer exists. It may have been deleted in Calendar."
             case .notPermitted:
                 return "Blockey needs full access to your calendar to plan your day."
             case .notEditable:
@@ -210,36 +210,209 @@ final class CalendarService {
         return contents
     }
 
+    /// Past Blockey-calendar events as plain title samples, newest first, for the inbox's title
+    /// suggestions (ADR 006). Reads the Blockey calendar only. Called once per inbox open and
+    /// never from the `.EKEventStoreChanged` path, so known gap 5 is not made worse.
+    ///
+    /// The filtering lives in `BlockHistory` so it is tested without EventKit.
+    func blockHistory(endingAt now: Date, days: Int = 90, limit: Int = 2000,
+                      calendar: Calendar = .current) -> [TitleSample] {
+        guard access.isGranted, let ours = blockeyCalendar(),
+              let start = BlockHistory.windowStart(endingAt: now, days: days, calendar: calendar)
+        else { return [] }
+
+        let predicate = store.predicateForEvents(withStart: start, end: now, calendars: [ours])
+        let ourID = ours.calendarIdentifier
+        let facts = store.events(matching: predicate).map { event in
+            EventFacts(title: event.title ?? "",
+                       start: event.startDate,
+                       end: event.endDate,
+                       isAllDay: event.isAllDay,
+                       hasRecurrence: event.hasRecurrenceRules,
+                       url: event.url,
+                       isInBlockeyCalendar: event.calendar?.calendarIdentifier == ourID,
+                       isDetached: event.isDetached)
+        }
+        return BlockHistory.samples(from: facts, windowStart: start, now: now, limit: limit)
+    }
+
+    /// When each block in the Blockey calendar was created, for the one-time streak seed (issue #7).
+    /// Nil if calendar access is not granted yet or the Blockey calendar cannot be found, so the
+    /// caller tries again later: right after a reinstall iCloud may not have synced the calendar
+    /// down yet, and treating that as "no history" would end seeding for good.
+    ///
+    /// EventKit can only be asked for events by the dates they happen on, not by when they were
+    /// made, so this asks for everything from `since` to a year ahead (a block planned weeks in
+    /// advance was still added on the day it was made) and keeps the creation dates. The signing
+    /// reminder is skipped: the app writes it itself, so it is not the user adding anything.
+    /// The mapping from dates to days is `StreakSeed`, which is tested without EventKit.
+    func blockCreationDates(since: Date, now: Date = .now, calendar: Calendar = .current) -> [Date]? {
+        guard access.isGranted else { return nil }
+        guard let ours = blockeyCalendar(),
+              let end = calendar.date(byAdding: .year, value: 1, to: now) else { return nil }
+        let predicate = store.predicateForEvents(withStart: since, end: end, calendars: [ours])
+        return store.events(matching: predicate)
+            .filter { !SigningReminder.isReminder(title: $0.title, isAllDay: $0.isAllDay, url: $0.url) }
+            .compactMap(\.creationDate)
+    }
+
     // MARK: - Writing
 
+    /// Takes a slug, never `BlockCategory`: going through the enum would turn a slug this build
+    /// doesn't know into the fallback. Callers holding an enum pass `.rawValue`.
     @discardableResult
     func createBlock(title: String,
                      range: TimeRange,
-                     category: BlockCategory,
+                     categorySlug: String?,
                      sourceTaskID: UUID? = nil,
                      alarmMinutesBefore: Int? = nil) throws -> Block {
+        try createBlock(title: title,
+                        range: range,
+                        token: BlockToken(categorySlug: categorySlug, sourceTaskID: sourceTaskID),
+                        notes: nil,
+                        alarmOffsets: alarmMinutesBefore.map { [TimeInterval(-$0 * 60)] } ?? [])
+    }
+
+    /// The one place a block is written. The token goes in verbatim, so Undo can give a block
+    /// back its original id, slug, source task and any query items this build does not know.
+    @discardableResult
+    func createBlock(title: String,
+                     range: TimeRange,
+                     token: BlockToken?,
+                     notes: String?,
+                     alarmOffsets: [TimeInterval]) throws -> Block {
         guard access.isGranted else { throw Failure.notPermitted }
         let calendar = try ensureBlockeyCalendar()
 
-        let event = EKEvent(eventStore: store)
-        event.calendar = calendar
-        event.title = title
-        event.startDate = range.start
-        event.endDate = range.end
-        event.url = BlockToken(category: category, sourceTaskID: sourceTaskID).url
-        if let alarmMinutesBefore {
-            event.addAlarm(EKAlarm(relativeOffset: TimeInterval(-alarmMinutesBefore * 60)))
-        }
-
+        let event = makeEvent(in: calendar, title: title, range: range, token: token,
+                              notes: notes, alarmOffsets: alarmOffsets)
         try store.save(event, span: .thisEvent, commit: true)
         revision &+= 1
         return Block(event: event, blockeyCalendarID: calendar.calendarIdentifier)
     }
 
+    /// Which of `ids` have a block in the Blockey calendar within `days` days of `day`, by token.
+    /// See `BlockWriting.existingTokenIDs` for why a failure reads as "none".
+    func existingTokenIDs(_ ids: Set<UUID>, around day: Date, days: Int,
+                          calendar: Calendar = .current) -> Set<UUID> {
+        guard access.isGranted, !ids.isEmpty, let ours = blockeyCalendar() else { return [] }
+        let dayStart = calendar.startOfDay(for: day)
+        guard let from = calendar.date(byAdding: .day, value: -days, to: dayStart),
+              let to = calendar.date(byAdding: .day, value: days + 1, to: dayStart) else { return [] }
+        let predicate = store.predicateForEvents(withStart: from, end: to, calendars: [ours])
+        let found = store.events(matching: predicate).compactMap { BlockToken(url: $0.url)?.id }
+        return ids.intersection(found)
+    }
+
+    /// Builds an unsaved block event. Shared by `createBlock` and `applyUndo` so both write
+    /// the same fields.
+    private func makeEvent(in calendar: EKCalendar,
+                           title: String,
+                           range: TimeRange,
+                           token: BlockToken?,
+                           notes: String?,
+                           alarmOffsets: [TimeInterval]) -> EKEvent {
+        let event = EKEvent(eventStore: store)
+        event.calendar = calendar
+        event.title = title
+        event.startDate = range.start
+        event.endDate = range.end
+        // A nil token writes no url: a block that never had one stays tokenless.
+        if let token {
+            if let url = token.url {
+                event.url = url
+            } else {
+                // Unreachable by construction (fixed scheme, host and UUID path). Loud in debug
+                // builds so it can't hide; harmless in release, where the block is just tokenless.
+                assertionFailure("BlockToken produced no url for a new block")
+            }
+        }
+        event.notes = notes
+        for offset in alarmOffsets {
+            event.addAlarm(EKAlarm(relativeOffset: offset))
+        }
+        return event
+    }
+
+    /// Undo as one operation: delete the blocks an action created, found by token over the
+    /// recorded day, and write back the blocks it removed.
+    ///
+    /// Blocks are never looked up by `eventIdentifier` here (ADR 001): it does not survive every
+    /// edit, and a stale one could point at a block that is not ours to delete. A token that
+    /// finds nothing, deleted or stripped, lands in neither `removed` nor `leftAlone`, and nothing is
+    /// removed for it; the planner derives the missing count from that.
+    ///
+    /// Everything is staged with `commit: false` and committed once. On any throw the staged
+    /// work is discarded with `reset()`, for the reason `deleteAllBlocks` gives: it would
+    /// otherwise be flushed by the next unrelated save.
+    func applyUndo(_ batch: UndoBatch, calendar: Calendar = .current) throws -> UndoApplied {
+        guard access.isGranted else { throw Failure.notPermitted }
+
+        let dayStart = calendar.startOfDay(for: batch.day)
+        guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) else {
+            return UndoApplied(removed: [], leftAlone: [], created: [])
+        }
+
+        // Nothing to write means no reason to create the calendar just to find it empty.
+        let ours: EKCalendar
+        if batch.create.isEmpty {
+            guard let existing = blockeyCalendar() else {
+                return UndoApplied(removed: [], leftAlone: [], created: [])
+            }
+            ours = existing
+        } else {
+            ours = try ensureBlockeyCalendar()
+        }
+
+        var byToken: [UUID: EKEvent] = [:]
+        let predicate = store.predicateForEvents(withStart: dayStart, end: dayEnd, calendars: [ours])
+        // Sorted so that if a token is on two events (a block duplicated in Calendar.app keeps
+        // its url), the same one is chosen every time: the earliest. Only one is removed; the
+        // other is the user's own copy.
+        for event in store.events(matching: predicate).sorted(by: { $0.startDate < $1.startDate }) {
+            guard let id = BlockToken(url: event.url)?.id, byToken[id] == nil else { continue }
+            byToken[id] = event
+        }
+
+        var removed: [UUID] = []
+        var leftAlone: [UUID] = []
+        var seen = Set<UUID>()
+        var written: [EKEvent] = []
+        do {
+            for id in batch.removeTokenIDs where seen.insert(id).inserted {
+                guard let event = byToken[id] else { continue }
+                // Same refusal as `delete`: recurring, all-day and multi-day events are not
+                // ours to rewrite, and Clear leaves them too.
+                guard Block(event: event, blockeyCalendarID: ours.calendarIdentifier).isEditable else {
+                    leftAlone.append(id)
+                    continue
+                }
+                try store.remove(event, span: .thisEvent, commit: false)
+                removed.append(id)
+            }
+            for draft in batch.create {
+                let event = makeEvent(in: ours, title: draft.title, range: draft.range,
+                                      token: draft.token, notes: draft.notes,
+                                      alarmOffsets: draft.alarmOffsets)
+                try store.save(event, span: .thisEvent, commit: false)
+                written.append(event)
+            }
+            try store.commit()
+        } catch {
+            store.reset()
+            throw error
+        }
+
+        revision &+= 1
+        return UndoApplied(removed: removed,
+                           leftAlone: leftAlone,
+                           created: written.map { Block(event: $0, blockeyCalendarID: ours.calendarIdentifier) })
+    }
+
     func update(_ block: Block,
                 title: String? = nil,
                 range: TimeRange? = nil,
-                category: BlockCategory? = nil) throws {
+                categorySlug: String? = nil) throws {
         guard access.isGranted else { throw Failure.notPermitted }
         guard block.isEditable else { throw Failure.notEditable }
         guard let event = event(for: block) else { throw Failure.eventNotFound }
@@ -249,10 +422,17 @@ final class CalendarService {
             event.startDate = range.start
             event.endDate = range.end
         }
-        if let category {
-            var token = block.token ?? BlockToken()
-            token.category = category
-            event.url = token.url
+        // Only a caller that explicitly picked a new category passes a slug; nil leaves `c=`
+        // exactly as it is, including a slug this build does not know.
+        if let categorySlug {
+            let token = (block.token ?? BlockToken()).replacingCategorySlug(categorySlug)
+            if let url = token.url {
+                event.url = url
+            } else {
+                // Same unreachable case as in createBlock. Here the old token stays, so the
+                // save would succeed without the category change: say so in debug builds.
+                assertionFailure("BlockToken produced no url; category change not written")
+            }
         }
 
         try store.save(event, span: .thisEvent, commit: true)
@@ -281,8 +461,17 @@ final class CalendarService {
         // All-day events in this calendar are not blocks — nothing else in the
         // app treats them as one, they consume no time, and the signing reminder
         // is one of them. Clearing the day leaves them alone.
-        let events = store.events(matching: predicate).filter { !$0.isAllDay }
-        let removed = events.map { Block(event: $0, blockeyCalendarID: blockeyCalendar.calendarIdentifier) }
+        //
+        // Events Blockey cannot edit (recurring, multi-day) are left alone too: `delete`
+        // refuses them, and Undo could not restore a recurrence rule. Judged by `Block`'s
+        // own `isEditable` so the rule lives in one place.
+        let ourID = blockeyCalendar.calendarIdentifier
+        let doomed = store.events(matching: predicate)
+            .filter { !$0.isAllDay }
+            .map { (event: $0, block: Block(event: $0, blockeyCalendarID: ourID)) }
+            .filter { $0.block.isEditable }
+        let events = doomed.map(\.event)
+        let removed = doomed.map(\.block)
 
         do {
             for event in events {
@@ -338,10 +527,15 @@ final class CalendarService {
         let pending = store.events(matching: store.predicateForEvents(withStart: calendar.startOfDay(for: now),
                                                                       end: searchEnd,
                                                                       calendars: [blockeyCalendar]))
-            .filter { $0.title == SigningReminder.title }
+            // Never by title alone: a timed block the user named the same would be
+            // deleted. See `SigningReminder.isReminder`.
+            .filter { SigningReminder.isReminder(title: $0.title, isAllDay: $0.isAllDay, url: $0.url) }
 
         if let wanted, pending.count == 1,
-           let only = pending.first, calendar.isDate(only.startDate, inSameDayAs: wanted) {
+           let only = pending.first, calendar.isDate(only.startDate, inSameDayAs: wanted),
+           // A legacy reminder on the right day is still replaced once, so it
+           // gains the marker rather than waiting for the next re-sign.
+           SigningReminder.isMarked(url: only.url) {
             return false
         }
 
@@ -363,6 +557,7 @@ final class CalendarService {
         event.calendar = blockeyCalendar
         event.title = SigningReminder.title
         event.isAllDay = true
+        event.url = SigningReminder.markerURL
         event.startDate = day
         event.endDate = day
         event.notes = SigningReminder.notes(expiry: expiry)
@@ -398,6 +593,86 @@ final class CalendarService {
         let predicate = store.predicateForEvents(withStart: start, end: end, calendars: [calendar])
         return store.events(matching: predicate).first { BlockToken(url: $0.url)?.id == token.id }
     }
+
+    // MARK: - Token survival probe (debug builds, any iPhone)
+
+    #if DEBUG
+    /// False when this iOS build is running on a Mac, where EventKit is the Mac's own Calendar.
+    /// The probe is the one piece of debug EventKit code that is not simulator-only, because its
+    /// whole point is the phone's iCloud calendar (plan task 0.3). This check is what keeps it off
+    /// the Mac. On the simulator it writes to the simulator's calendar, which is harmless.
+    var canRunTokenProbe: Bool {
+        !ProcessInfo.processInfo.isiOSAppOnMac && !ProcessInfo.processInfo.isMacCatalystApp
+    }
+
+    /// Writes the probe block at the next whole hour, 30 minutes long, in the Blockey calendar.
+    func createTokenProbe(now: Date = .now, calendar: Calendar = .current) throws -> TokenProbe {
+        guard canRunTokenProbe else { throw Failure.notPermitted }
+        let start = calendar.nextDate(after: now, matching: DateComponents(minute: 0, second: 0),
+                                      matchingPolicy: .nextTime) ?? now
+        var probe = TokenProbe(tokenID: UUID(), sourceTaskID: UUID(), expectedURL: "",
+                               eventIdentifier: nil, createdAt: now)
+        let block = try createBlock(title: TokenProbe.title,
+                                    range: TimeRange(start: start, duration: 30 * 60),
+                                    token: probe.token, notes: nil, alarmOffsets: [])
+        // Read back what EventKit actually stored rather than what we meant to write, so the
+        // baseline is the post-save url and a later difference is the sync's doing.
+        let saved = block.eventIdentifier.flatMap { store.event(withIdentifier: $0) }
+        probe.expectedURL = saved?.url?.absoluteString ?? probe.token.url?.absoluteString ?? ""
+        probe.eventIdentifier = block.eventIdentifier
+        return probe
+    }
+
+    /// Looks for the probe by token first, then by EventKit identifier. The 60-day window is
+    /// wide because the experiment asks the owner to move the block in Calendar.app.
+    func observeTokenProbe(_ probe: TokenProbe) -> TokenProbe.Observation {
+        guard let event = probeEvent(for: probe) else {
+            // Read-only: tells "re-created without its token" apart from "gone".
+            if let ours = blockeyCalendar(), access.isGranted, canRunTokenProbe {
+                let from = probe.createdAt.addingTimeInterval(-60 * 86_400)
+                let to = probe.createdAt.addingTimeInterval(60 * 86_400)
+                let predicate = store.predicateForEvents(withStart: from, end: to, calendars: [ours])
+                if let lookalike = store.events(matching: predicate).first(where: { $0.title == TokenProbe.title }) {
+                    return TokenProbe.Observation(found: .byTitleOnly, rawURL: lookalike.url?.absoluteString,
+                                                  eventIdentifier: lookalike.eventIdentifier,
+                                                  title: lookalike.title, start: lookalike.startDate)
+                }
+            }
+            return TokenProbe.Observation(found: .missing)
+        }
+        let byToken = BlockToken(url: event.url)?.id == probe.tokenID
+        return TokenProbe.Observation(found: byToken ? .byToken : .byIdentifierOnly,
+                                      rawURL: event.url?.absoluteString,
+                                      eventIdentifier: event.eventIdentifier,
+                                      title: event.title,
+                                      start: event.startDate)
+    }
+
+    /// Deletes the probe block. Returns false if it could not be found.
+    func deleteTokenProbe(_ probe: TokenProbe) throws -> Bool {
+        guard let event = probeEvent(for: probe) else { return false }
+        try store.remove(event, span: .thisEvent, commit: true)
+        revision &+= 1
+        return true
+    }
+
+    /// Only ever returns an event in the Blockey calendar. The identifier fallback also requires
+    /// the probe's title, so a stale identifier can't point the Delete button at a real block.
+    private func probeEvent(for probe: TokenProbe) -> EKEvent? {
+        guard access.isGranted, canRunTokenProbe, let ours = blockeyCalendar() else { return nil }
+        let from = probe.createdAt.addingTimeInterval(-60 * 86_400)
+        let to = probe.createdAt.addingTimeInterval(60 * 86_400)
+        let predicate = store.predicateForEvents(withStart: from, end: to, calendars: [ours])
+        if let match = store.events(matching: predicate).first(where: { BlockToken(url: $0.url)?.id == probe.tokenID }) {
+            return match
+        }
+        guard let id = probe.eventIdentifier,
+              let event = store.event(withIdentifier: id),
+              event.calendar?.calendarIdentifier == ours.calendarIdentifier,
+              event.title == TokenProbe.title else { return nil }
+        return event
+    }
+    #endif
 
     // MARK: - Demo data (simulator only)
 
@@ -437,6 +712,30 @@ final class CalendarService {
         }
         try? store.commit()
         revision &+= 1
+    }
+
+    /// Writes a few past blocks into the simulator's Blockey calendar so title suggestions have
+    /// something to show. Replaces whatever blocks were on those days, so repeat runs do not stack.
+    func seedDemoHistory(now: Date = .now, calendar: Calendar = .current) {
+        guard access.isGranted else { return }
+        let thai = "\u{0E01}\u{0E34}\u{0E19}\u{0E02}\u{0E49}\u{0E32}\u{0E27}"   // กินข้าว
+        let past: [(daysAgo: Int, hour: Int, title: String, minutes: Int, slug: String)] = [
+            (1, 9, "Gym", 60, "health"), (4, 9, "gym", 45, "health"),
+            (2, 10, "Write the launch post", 90, "deep"), (6, 10, "Write weekly notes", 30, "deep"),
+            (3, 13, "Call mom", 20, "personal"), (5, 13, thai, 45, "rest")
+        ]
+        let today = calendar.startOfDay(for: now)
+        for daysAgo in Set(past.map(\.daysAgo)) {
+            guard let day = calendar.date(byAdding: .day, value: -daysAgo, to: today) else { continue }
+            _ = try? deleteAllBlocks(on: day, calendar: calendar)
+        }
+        for p in past {
+            guard let day = calendar.date(byAdding: .day, value: -p.daysAgo, to: today),
+                  let start = calendar.date(bySettingHour: p.hour, minute: 0, second: 0, of: day) else { continue }
+            _ = try? createBlock(title: p.title,
+                                 range: TimeRange(start: start, duration: TimeInterval(p.minutes * 60)),
+                                 categorySlug: p.slug)
+        }
     }
 
     private static let demoMarker = URL(string: "blockey://demo")!

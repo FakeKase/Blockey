@@ -1,0 +1,116 @@
+import Testing
+import Foundation
+@testable import Blockey
+
+/// Story 1 (#11): the contrast table of `docs/design-tokens.md` section 5, recomputed from the
+/// real tokens. Targets are the doc's (epic section 2, plus the 4.5 sheet-text floor). The
+/// designer's reference is the scratchpad script `token_contrast.py`; this is its test form, but it
+/// reads `ColorRole` and `CategoryPalette` instead of its own copy of the bytes, so a token change
+/// that breaks a pair fails here.
+@Suite("Design tokens: contrast")
+struct DesignTokenContrastTests {
+
+    private typealias M = CategoryColorMath
+
+    private func c(_ role: ColorRole, _ dark: Bool) -> SRGB { role.pair.resolved(isDark: dark) }
+
+    private func ratio(_ fg: ColorRole, on bg: ColorRole, dark: Bool) -> Double {
+        M.contrastRatio(c(fg, dark), c(bg, dark))
+    }
+
+    private func check(_ fg: ColorRole, on bg: ColorRole, atLeast target: Double, dark: Bool) {
+        let r = ratio(fg, on: bg, dark: dark)
+        #expect(r >= target, "\(fg) on \(bg) \(dark ? "dark" : "light"): \(r) < \(target)")
+    }
+
+    @Test(arguments: [false, true])
+    func inkOnTheSurfacesItSitsOn(dark: Bool) {
+        // Aim 7 for primary ink on the three page-level surfaces and the meeting chip.
+        for bg in [ColorRole.canvas, .timelineIn, .raised, .meetingFill] {
+            check(.inkPrimary, on: bg, atLeast: 7, dark: dark)
+        }
+        // Secondary ink: 4.5, on every surface it can meet (hour labels, summary lines, meetings).
+        for bg in [ColorRole.canvas, .timelineIn, .timelineOut, .raised, .meetingFill] {
+            check(.inkSecondary, on: bg, atLeast: 4.5, dark: dark)
+        }
+        // Tertiary ink carries no words: 3:1 as a non-text mark.
+        for bg in [ColorRole.canvas, .raised] {
+            check(.inkTertiary, on: bg, atLeast: 3, dark: dark)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func rulesAndEdges(dark: Bool) {
+        // Hour rules are quiet but must be visible: 1.2 in light, 1.5 in dark.
+        let floor = dark ? 1.5 : 1.2
+        for bg in [ColorRole.canvas, .timelineIn, .timelineOut] {
+            check(.hairline, on: bg, atLeast: floor, dark: dark)
+        }
+        // The meeting edge is deliberately quieter than a block's 3:1 border, but not invisible.
+        for bg in [ColorRole.canvas, .meetingFill] {
+            let r = ratio(.meetingEdge, on: bg, dark: dark)
+            #expect(r >= 1.5 && r < 3, "meetingEdge on \(bg): \(r)")
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func buttonLabelsAndSignals(dark: Bool) {
+        check(.onAccent, on: .inkPrimary, atLeast: 4.5, dark: dark)     // accent is ink
+        check(.onAccent, on: .destructive, atLeast: 4.5, dark: dark)
+        for bg in [ColorRole.canvas, .raised] {
+            check(.destructive, on: bg, atLeast: 4.5, dark: dark)
+            check(.warning, on: bg, atLeast: 4.5, dark: dark)
+        }
+        // The now-line is destructive and needs only 3:1, on both timeline zones.
+        for bg in [ColorRole.timelineIn, .timelineOut] {
+            check(.destructive, on: bg, atLeast: 3, dark: dark)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func armedSlotTextOnTheAccentWash(dark: Bool) {
+        // "Tap to place": ink on the wash composited over the window band. Was 3.44 / 4.08 before.
+        let wash = M.composite(c(.accent, dark), alpha: AccentWash.opacity(isDark: dark),
+                               over: c(.timelineIn, dark))
+        let r = M.contrastRatio(c(.inkPrimary, dark), wash)
+        #expect(r >= 4.5, "inkPrimary on accentWash \(dark ? "dark" : "light"): \(r)")
+    }
+
+    @Test(arguments: [false, true])
+    func inkOnEveryCategoryFill(dark: Bool) {
+        // The doc measures title ink as inkPrimary (open decision D1). The app does not draw it
+        // that way yet (onFill is still black/white), but the token must clear the bar when it does.
+        // Floor 4.5, aim 7 (dark Gold is the thin one, about 7.3).
+        for swatch in CategoryPalette.swatches {
+            let fill = swatch.colors.record(isDark: dark).fill
+            let title = M.contrastRatio(c(.inkPrimary, dark), fill)
+            let secondary = M.contrastRatio(c(.onFillSecondary, dark), fill)
+            #expect(title >= 7, "\(swatch.name) inkPrimary \(dark ? "dark" : "light"): \(title)")
+            #expect(secondary >= 4.5, "\(swatch.name) onFillSecondary \(dark ? "dark" : "light"): \(secondary)")
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func theZonesNeverMakeABlockHarderToSeeThanTheMeasuredCanvas(dark: Bool) {
+        // Doc 5.2: a block can sit on timelineIn or timelineOut, and the palette was measured on
+        // canvas. Every fill must clear the same 1.3 floor against all three, and neither zone may
+        // be worse than canvas for any fill.
+        for swatch in CategoryPalette.swatches {
+            let fill = swatch.colors.record(isDark: dark).fill
+            let onCanvas = M.contrastRatio(fill, c(.canvas, dark))
+            for zone in [ColorRole.timelineIn, .timelineOut] {
+                let r = M.contrastRatio(fill, c(zone, dark))
+                #expect(r >= ColorFloors.fillOnCanvasRatio, "\(swatch.name) on \(zone): \(r)")
+                #expect(r >= onCanvas - 1e-9, "\(swatch.name) on \(zone) \(r) is worse than canvas \(onCanvas)")
+            }
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func surfaceStepsAreVisible(dark: Bool) {
+        // Section 5.1: no hard target, only "visible". The light window lift is the faint one
+        // (1.06, open decision D3), so the bar here is "not zero", not a design judgement.
+        #expect(M.contrastRatio(c(.timelineIn, dark), c(.timelineOut, dark)) > 1.05)
+        #expect(M.contrastRatio(c(.raised, dark), c(.canvas, dark)) > 1.05)
+    }
+}

@@ -30,11 +30,252 @@ enum DemoScenario {
         ProcessInfo.processInfo.arguments.contains("-blockeyStamp")
     }
 
+    /// `-blockeyPlanSheet` opens the "Plan <day>" sheet after any `-blockeyStamp` has landed;
+    /// add `-blockeyStartOver` to open it with Start over selected (needs a stamped day).
+    static var wantsPlanSheet: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeyPlanSheet")
+    }
+    static var wantsStartOver: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeyStartOver")
+    }
+
+    /// `-blockeySettings` opens the Settings sheet.
+    static var wantsSettings: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeySettings")
+    }
+
+    /// `-blockeyInbox` opens the inbox tray at its medium height.
+    static var wantsInbox: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeyInbox")
+    }
+
+    /// `-blockeyNewBlock` opens the New block sheet at the first free slot, as a tap on "Add a
+    /// block" would, so the sheet can be screenshotted without a tap. `-blockeyDayOffset <n>`
+    /// moves the day on screen by n days (-1 is yesterday), for the past-day bar.
+    static var wantsNewBlock: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeyNewBlock")
+    }
+    static var dayOffset: Int? { value(after: "-blockeyDayOffset").flatMap(Int.init) }
+
+    /// `-blockeyComposerText <text>` pre-fills the inbox composer, so suggestions can be
+    /// screenshotted without a keyboard.
+    static var composerText: String? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let index = args.firstIndex(of: "-blockeyComposerText"), index + 1 < args.count else { return nil }
+        return args[index + 1]
+    }
+
+    /// `-blockeyCustomCategories` seeds an active custom category, an archived one, and three
+    /// blocks: one on the custom category, one on the archived one and one on a slug no
+    /// definition has (a stand-in). `-blockeyManyCategories` adds two more customs, which takes
+    /// the composer past its eight-chip limit. Simulator only, like everything in this file.
+    static var wantsCustomCategories: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeyCustomCategories")
+    }
+    static var wantsManyCategories: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeyManyCategories")
+    }
+
+    /// `-blockeyOpenBlock <title>` opens that block's sheet; `-blockeyCategoryList` then pushes
+    /// the category list from its Category row.
+    static var openBlockTitle: String? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let index = args.firstIndex(of: "-blockeyOpenBlock"), index + 1 < args.count else { return nil }
+        return args[index + 1]
+    }
+    static var wantsCategoryList: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeyCategoryList")
+    }
+
+    /// `-blockeyCategories` pushes Settings, Categories (add `-blockeySettings` to open Settings
+    /// first). `-blockeyCategoryEditor` opens the Add editor on top of it; `-blockeyEditorName`,
+    /// `-blockeyEditorEmoji` and `-blockeyEditorColor #RRGGBB` pre-fill it, so the Other...
+    /// row and its warning can be screenshotted without driving the system colour picker.
+    /// `-blockeyArchiveSheet <slug>` opens the move-to sheet. `-blockeyComposerNew` opens the
+    /// category editor from the composer's New chip.
+    static var wantsCategories: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeyCategories")
+    }
+    static var editorPreset: String? {
+        let args = ProcessInfo.processInfo.arguments
+        guard args.contains("-blockeyCategoryEditor") else { return nil }
+        return "add"
+    }
+    private static func value(after flag: String) -> String? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let index = args.firstIndex(of: flag), index + 1 < args.count else { return nil }
+        return args[index + 1]
+    }
+    static var editorName: String? { value(after: "-blockeyEditorName") }
+    static var editorEmoji: String? { value(after: "-blockeyEditorEmoji") }
+    static var editorColor: String? { value(after: "-blockeyEditorColor") }
+    static var archiveSheetSlug: String? { value(after: "-blockeyArchiveSheet") }
+    /// `-blockeyEditorAutoSave` saves the pre-filled Add editor at once, so a screenshot can show
+    /// the composer after a category was created from its New chip.
+    static var wantsEditorAutoSave: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeyEditorAutoSave")
+    }
+    static var wantsComposerNew: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeyComposerNew")
+    }
+
+    /// `-blockeyHoldBanner` stops the banner timer, so a screenshot can catch it.
+    static var holdsBanner: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeyHoldBanner")
+    }
+
     /// A run of back-to-back evening blocks, one of them only 30 minutes long.
     /// Short blocks are where the timeline's layout is under the most pressure,
     /// so this is the scenario worth being able to reproduce on demand.
     static var wantsEvening: Bool {
         ProcessInfo.processInfo.arguments.contains("-blockeyEvening")
+    }
+
+    /// `-blockeyUndoExercise` runs `exerciseUndo` against the real `CalendarService`.
+    static var wantsUndoExercise: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeyUndoExercise")
+    }
+
+    /// Runs Undo through the real EventKit path, which unit tests cannot reach (they use a fake),
+    /// and writes a PASS/FAIL report to `undo-exercise.txt` in the app's temporary directory.
+    ///
+    /// Works on the day two days after `date`, in the simulator's calendar, and clears that day
+    /// afterwards, so the day on screen is untouched. It is inside the same
+    /// `#if DEBUG && targetEnvironment(simulator)` gate as the rest of this file.
+    @MainActor
+    static func exerciseUndo(calendars: CalendarService, context: ModelContext, on date: Date) {
+        let cal = Calendar.current
+        let start = cal.startOfDay(for: date)
+        let day = cal.date(byAdding: .day, value: 2, to: start) ?? start
+        func at(_ hour: Int) -> Date { cal.date(bySettingHour: hour, minute: 0, second: 0, of: day) ?? day }
+        func span(_ a: Int, _ b: Int) -> TimeRange { TimeRange(start: at(a), end: at(b)) }
+
+        var report: [String] = []
+        func check(_ name: String, _ ok: Bool) { report.append("\(ok ? "PASS" : "FAIL") \(name)") }
+
+        _ = try? calendars.deleteAllBlocks(on: day)
+        let window = span(7, 22)
+        let inputs = DayPlanInputs(date: day, now: at(6), isToday: false, window: window,
+                                   plannableWindow: window, alarmMinutesBefore: nil,
+                                   calendar: cal, hiddenCalendarIDs: [])
+        let planner = DayPlanner(writer: calendars, context: context)
+        let rows = [("Alpha", 13 * 60), ("Beta", 14 * 60), ("Gamma", 15 * 60)]
+        let items = rows.map { TemplateStamper.Item(title: $0.0, startMinuteOfDay: $0.1, durationMinutes: 30) }
+        let stampTemplate = StampTemplate(items: items,
+                                          slugs: Dictionary(uniqueKeysWithValues: items.map { ($0.id, "deep") }))
+
+        do {
+            // 1. Start over, then Undo: token, notes and alarms must come back through EventKit.
+            let source = UUID()
+            let url = URL(string: "blockey://block/\(UUID().uuidString)?c=rest&t=\(source.uuidString)&x=keep")
+            let token = BlockToken(url: url)
+            try calendars.createBlock(title: "Write", range: span(9, 10), token: token,
+                                      notes: "Bring the laptop", alarmOffsets: [-600, -3600])
+            try calendars.createBlock(title: "Dentist", range: span(17, 18), token: nil,
+                                      notes: "Ask about the crown", alarmOffsets: [])
+            let stamped = try planner.replace(with: stampTemplate, inputs: inputs, openTasks: [])
+            check("start over wrote 3 blocks", calendars.contents(for: day, ignoring: [], calendar: cal).blocks.count == 3)
+            let outcome = try planner.undo(stamped.undo)
+            let after = calendars.contents(for: day, ignoring: [], calendar: cal).blocks
+            check("undo removed the 3 stamped blocks", outcome.blocksRemoved == 3)
+            check("undo left exactly the 2 original blocks", Set(after.map(\.title)) == ["Write", "Dentist"] && after.count == 2)
+            let write = after.first { $0.title == "Write" }
+            check("original token restored verbatim (id, slug, source, unknown item)", write?.token == token)
+            check("notes restored", write?.notes == "Bring the laptop")
+            check("alarm offsets restored (got \(write?.alarmOffsets ?? []))", write?.alarmOffsets == [-3600, -600])
+            check("range restored", write?.range == span(9, 10))
+            let dentist = after.first { $0.title == "Dentist" }
+            check("tokenless block recreated with a fresh token and its notes",
+                  dentist?.token != nil && dentist?.notes == "Ask about the crown")
+            // By title, not "no tasks at all": a store left over from an earlier demo run has some.
+            let leftovers = (try? context.fetch(FetchDescriptor<TaskItem>(predicate: #Predicate { $0.title == "Write" }))) ?? []
+            check("returned inbox task removed", leftovers.isEmpty)
+            let again = try planner.undo(stamped.undo)
+            check("second undo is a no-op", again.alreadyUndone
+                  && calendars.contents(for: day, ignoring: [], calendar: cal).blocks.count == 2)
+
+            // The new lookup: a token at +5 days is found, an unknown one is not, one at +9 is outside.
+            let nearDay = cal.date(byAdding: .day, value: 5, to: day) ?? day
+            let farDay = cal.date(byAdding: .day, value: 9, to: day) ?? day
+            func tokenAt(_ d: Date) throws -> UUID {
+                let t = BlockToken(categorySlug: "deep")
+                let s = cal.date(bySettingHour: 9, minute: 0, second: 0, of: d) ?? d
+                try calendars.createBlock(title: "Lookup", range: TimeRange(start: s, duration: 1800),
+                                          token: t, notes: nil, alarmOffsets: [])
+                return t.id
+            }
+            let nearID = try tokenAt(nearDay), farID = try tokenAt(farDay)
+            let found = calendars.existingTokenIDs([nearID, farID, UUID()], around: day, days: 7, calendar: cal)
+            check("existingTokenIDs finds +5 days, not +9 or unknown", found == [nearID])
+            _ = try? calendars.deleteAllBlocks(on: nearDay)
+            _ = try? calendars.deleteAllBlocks(on: farDay)
+
+            // 2. A stamp where the user deleted one block: Removed 2 of 3.
+            let keep = planner.stamp(stampTemplate, inputs: inputs, openTasks: [])
+            if let victim = keep.created.first { try calendars.delete(victim) }
+            let partial = try planner.undo(keep.undo)
+            check("deleted block is reported: \(partial.message.text)", partial.message.text == "Removed 2 of 3 blocks")
+            check("only the originals remain",
+                  calendars.contents(for: day, ignoring: [], calendar: cal).blocks.count == 2)
+
+            // 3. The update path keeps `c=` unless a slug is passed (task 3.6), through real EventKit.
+            let tid = UUID(), tsrc = UUID()
+            let thai = "u-งานบ้าน"
+            let orig = BlockToken(url: URL(string: "blockey://block/\(tid.uuidString)?c=\(thai.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")&t=\(tsrc.uuidString)&x=keep"))
+            try calendars.createBlock(title: "Custom", range: span(11, 12), token: orig, notes: nil, alarmOffsets: [])
+            func current() -> Block? {
+                calendars.contents(for: day, ignoring: [], calendar: cal).blocks.first { $0.token?.id == tid }
+            }
+            check("seeded custom-slug block reads back", current()?.categorySlug == thai)
+            if let b = current() { try calendars.update(b, title: "Renamed") }
+            check("title-only edit keeps token verbatim", current()?.token == orig && current()?.title == "Renamed")
+            if let b = current() { try calendars.update(b, range: span(13, 14)) }
+            check("time-only edit keeps token verbatim", current()?.token == orig && current()?.range == span(13, 14))
+            if let b = current() { try calendars.update(b, categorySlug: "rest") }
+            let swapped = current()?.token
+            check("category edit changes only the slug",
+                  swapped?.categorySlug == "rest" && swapped?.id == tid && swapped?.sourceTaskID == tsrc
+                    && swapped?.unknownQueryItems == orig?.unknownQueryItems)
+        } catch {
+            report.append("FAIL threw: \(error.localizedDescription)")
+        }
+
+        _ = try? calendars.deleteAllBlocks(on: day)
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("undo-exercise.txt")
+        try? report.joined(separator: "\n").write(to: path, atomically: true, encoding: .utf8)
+    }
+
+    /// Activity days for the streak UI: a run of 5 ending yesterday (so today reads "at risk"
+    /// until something is added) and an older run of 8 as the longest. Merges, so repeat runs
+    /// do not stack. Honours `-blockeyNow` through `date`.
+    @MainActor
+    static func seedDemoStreak(context: ModelContext, now: Date) {
+        // The demo's own seeded events were created just now, so the one-time history seed would
+        // count today and the at-risk state could never show. Mark it done; the days below stand in.
+        UserDefaults.standard.set(true, forKey: SettingsKey.hasSeededStreak)
+        let calendar = Calendar.current
+        let today = CivilDay(now, in: calendar)
+        let offsets = Array(-5 ... -1) + Array(-14 ... -7)
+        StreakStore(context: context, calendar: calendar)
+            .merge(offsets.map { today.adding(days: $0) }, recordedAt: now)
+    }
+
+    @MainActor
+    private static func seedCustomCategories(context: ModelContext) {
+        func make(_ slug: String, _ name: String, _ symbol: String, palette: Int, sort: Int,
+                  archived: Bool = false) {
+            let value = CategoryDefinitionValue(slug: slug, name: name, emoji: "\u{1F4D6}", symbolName: symbol,
+                                                paletteIndex: palette, customColorHex: nil, sortIndex: sort,
+                                                archivedAt: archived ? .now : nil)
+            _ = try? CategoryDefinition.insertIfFree(value, in: context)
+        }
+        make("u-reading", "Reading", "book.fill", palette: 8, sort: 6)
+        make("u-old-project", "Old project", "archivebox.fill", palette: 10, sort: 7, archived: true)
+        if wantsManyCategories {
+            make("u-garden", "Garden", "leaf.fill", palette: 9, sort: 8)
+            make("u-family", "Family and friends and a very long name", "heart.fill", palette: 4, sort: 9)
+        }
+        try? context.save()
     }
 
     @MainActor
@@ -43,6 +284,9 @@ enum DemoScenario {
         // demo run would stack a second plan on top of the first.
         _ = try? calendars.deleteAllBlocks(on: date)
         calendars.seedDemoMeetings(on: date)
+        calendars.seedDemoHistory(now: date)
+        seedDemoStreak(context: context, now: date)
+        if wantsUndoExercise { exerciseUndo(calendars: calendars, context: context, on: date) }
 
         if wantsEvening {
             let evening: [(String, Int, Int, BlockCategory)] = [
@@ -57,7 +301,19 @@ enum DemoScenario {
                 _ = try? calendars.createBlock(title: title,
                                                range: TimeRange(start: start,
                                                                 duration: TimeInterval(minutes * 60)),
-                                               category: category)
+                                               categorySlug: category.rawValue)
+            }
+        }
+
+        if wantsCustomCategories || wantsManyCategories {
+            seedCustomCategories(context: context)
+            for (title, hour, slug) in [("Novel", 14, "u-reading"),
+                                        ("Oldproject", 15, "u-old-project"),
+                                        ("Parcel", 16, "u-errands")] {
+                let start = DaySchedule.timeOfDay(hour * 60, on: date)
+                _ = try? calendars.createBlock(title: title,
+                                               range: TimeRange(start: start, duration: 3600),
+                                               categorySlug: slug)
             }
         }
 

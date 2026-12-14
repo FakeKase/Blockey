@@ -4,7 +4,8 @@ import SwiftUI
 /// and the two ways out — delete it, or put it back in the inbox.
 struct BlockDetailSheet: View {
     let block: Block
-    var onSave: (String, TimeRange, BlockCategory) -> Void
+    /// The category is nil unless it differs from the original (see `categoryToSave`).
+    var onSave: (String, TimeRange, String?) -> Void
     var onDelete: () -> Void
     var onReturnToInbox: () -> Void
 
@@ -13,10 +14,12 @@ struct BlockDetailSheet: View {
     @State private var title: String
     @State private var start: Date
     @State private var minutes: Int
-    @State private var category: BlockCategory
+    /// The raw slug as the block carries it, nil when it has none. Kept raw (not resolved) so an
+    /// untouched picker still saves nothing.
+    @State private var category: String?
 
     init(block: Block,
-         onSave: @escaping (String, TimeRange, BlockCategory) -> Void,
+         onSave: @escaping (String, TimeRange, String?) -> Void,
          onDelete: @escaping () -> Void,
          onReturnToInbox: @escaping () -> Void) {
         self.block = block
@@ -26,7 +29,14 @@ struct BlockDetailSheet: View {
         _title = State(initialValue: block.title)
         _start = State(initialValue: block.range.start)
         _minutes = State(initialValue: Int(block.range.duration / 60))
-        _category = State(initialValue: block.category)
+        _category = State(initialValue: block.categorySlug)
+    }
+
+    /// Nil when the picker ends where it began, so a Save that changes nothing about the
+    /// category never rewrites the slug, and picking away and back doesn't either. The rule is
+    /// pure and lives in `CategorySelection`.
+    static func slugToSave(initial: String?, current: String?) -> String? {
+        CategorySelection.slugToSave(initial: initial, current: current)
     }
 
     var body: some View {
@@ -38,14 +48,7 @@ struct BlockDetailSheet: View {
                     Stepper("\(minutes) minutes", value: $minutes, in: 5...480, step: 5)
                 }
 
-                Section("Category") {
-                    Picker("Category", selection: $category) {
-                        ForEach(BlockCategory.allCases) { option in
-                            Text(option.labelled).tag(option)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                }
+                CategoryPickerSection(selection: $category)
 
                 Section {
                     Button {
@@ -75,7 +78,7 @@ struct BlockDetailSheet: View {
                         let trimmed = title.trimmingCharacters(in: .whitespaces)
                         onSave(trimmed.isEmpty ? block.title : trimmed,
                                TimeRange(start: start, duration: TimeInterval(minutes * 60)),
-                               category)
+                               Self.slugToSave(initial: block.categorySlug, current: category))
                         dismiss()
                     }
                 }

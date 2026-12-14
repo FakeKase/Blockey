@@ -5,6 +5,10 @@ struct SettingsView: View {
     @Environment(CalendarService.self) private var calendars
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.categoryCatalog) private var catalog
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var demoPushCategories = false
+    #endif
 
     @State private var exportDocument: BackupFile?
     @State private var isExporting = false
@@ -18,9 +22,23 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.hiddenCalendarIDs) private var hiddenCalendarsRaw = ""
     @AppStorage(SettingsKey.alarmEnabled) private var alarmEnabled = false
     @AppStorage(SettingsKey.alarmMinutesBefore) private var alarmMinutesBefore = 5
+    @AppStorage(SettingsKey.skipPlanPreview) private var skipPlanPreview = false
+
+    @Query private var activityDays: [ActivityDay]
+
+    #if DEBUG
+    @State private var tokenProbe = TokenProbe.load()
+    @State private var tokenProbeReport: String?
+    #endif
 
     private var hiddenIDs: Set<String> {
         Set(hiddenCalendarsRaw.split(separator: "\n").map(String.init))
+    }
+
+    /// Re-read when a day is added (the query changes), so the row is live while Settings is open.
+    private var bestStreak: Int {
+        _ = activityDays.count
+        return StreakStore(context: context, calendar: .current).summary(now: .now).longest
     }
 
     var body: some View {
@@ -43,6 +61,27 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle("Skip preview", isOn: $skipPlanPreview)
+                } footer: {
+                    Text("Add your template with one tap, without checking the plan first. You can undo it. Days that already have blocks always show the preview.")
+                }
+
+                Section {
+                    NavigationLink {
+                        CategoriesListView()
+                    } label: {
+                        LabeledContent("Categories") {
+                            Text("\(catalog.activeInOrder().count)").foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Categories, \(catalog.activeInOrder().count)")
+                    .accessibilityAddTraits(.isButton)
+                } footer: {
+                    Text("Names, emoji and colours for your blocks. Changing one updates everything that uses it.")
+                }
+
+                Section {
                     Toggle("Alert at block start", isOn: $alarmEnabled)
                     if alarmEnabled {
                         Stepper(alarmMinutesBefore == 0 ? "At start time" : "\(alarmMinutesBefore) min before",
@@ -51,7 +90,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Alerts")
                 } footer: {
-                    Text("Alerts are set on the calendar event itself, so they fire through Calendar — no extra notification permission needed.")
+                    Text("Alerts are set on the calendar event itself, so they fire through Calendar and need no extra notification permission.")
                 }
 
                 Section {
@@ -69,6 +108,16 @@ struct SettingsView: View {
                     Text("Plan around these calendars")
                 } footer: {
                     Text("Turn one off and its events stop blocking out time.")
+                }
+
+                Section {
+                    LabeledContent("Streak") {
+                        Text(StreakCopy.best(bestStreak))
+                            .foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                } footer: {
+                    Text(StreakCopy.settingsFooter)
                 }
 
                 Section {
@@ -99,9 +148,19 @@ struct SettingsView: View {
                 } header: {
                     Text("Backup")
                 } footer: {
-                    Text("Your blocks are already safe in Calendar. Tasks and templates live only on this phone — they survive reinstalling Blockey, but not deleting it.")
+                    Text("Your blocks are already safe in Calendar. Tasks and templates live only on this phone. They survive reinstalling Blockey, but not deleting it.")
                 }
+
+                #if DEBUG
+                if calendars.canRunTokenProbe {
+                    tokenProbeSection
+                }
+                #endif
             }
+            #if DEBUG && targetEnvironment(simulator)
+            .navigationDestination(isPresented: $demoPushCategories) { CategoriesListView() }
+            .task { if DemoScenario.wantsCategories { demoPushCategories = true } }
+            #endif
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -158,13 +217,13 @@ struct SettingsView: View {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
 
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-            let backup = try decoder.decode(BlockeyBackup.self, from: Data(contentsOf: url))
+            let backup = try BlockeyBackup.decode(Data(contentsOf: url))
             pendingRestore = PendingRestore(
                 backup: backup,
                 existingTasks: (try? context.fetchCount(FetchDescriptor<TaskItem>())) ?? 0,
                 existingTemplates: (try? context.fetchCount(FetchDescriptor<DayTemplate>())) ?? 0)
+        } catch let error as BlockeyBackup.BackupError {
+            backupMessage = error.localizedDescription
         } catch {
             backupMessage = "That file isn’t a Blockey backup."
         }
@@ -179,6 +238,54 @@ struct SettingsView: View {
             backupMessage = "Could not restore that backup."
         }
     }
+
+    #if DEBUG
+    /// Plan task 0.3: the owner's on-phone check that a Thai category slug survives iCloud.
+    /// Debug builds only, and hidden when the app runs on a Mac (see `canRunTokenProbe`).
+    @ViewBuilder
+    private var tokenProbeSection: some View {
+        Section {
+            if let probe = tokenProbe {
+                Button("Check token test block") {
+                    tokenProbeReport = probe.report(for: calendars.observeTokenProbe(probe))
+                }
+                Button("Delete token test block", role: .destructive) {
+                    do {
+                        let deleted = try calendars.deleteTokenProbe(probe)
+                        TokenProbe.clear()
+                        tokenProbe = nil
+                        tokenProbeReport = deleted
+                            ? "Test block deleted."
+                            : "Test block not found, so nothing was deleted. If a block titled \"\(TokenProbe.title)\" is still in Calendar, delete it there."
+                    } catch {
+                        // Keep the probe so Delete can be tried again.
+                        tokenProbeReport = "Could not delete it: \(error.localizedDescription)"
+                    }
+                }
+            } else {
+                Button("Create token test block") {
+                    do {
+                        let probe = try calendars.createTokenProbe()
+                        probe.save()
+                        tokenProbe = probe
+                        tokenProbeReport = "Created \"\(TokenProbe.title)\" at the next whole hour.\n" + probe.report(for: calendars.observeTokenProbe(probe))
+                    } catch {
+                        tokenProbeReport = "Could not create it: \(error.localizedDescription)"
+                    }
+                }
+            }
+            if let tokenProbeReport {
+                Text(tokenProbeReport)
+                    .font(.caption.monospaced())
+                    .textSelection(.enabled)
+            }
+        } header: {
+            Text("Developer")
+        } footer: {
+            Text("Debug builds only. Writes one event to the Blockey calendar to test whether a Thai category survives iCloud sync.")
+        }
+    }
+    #endif
 
     /// Minutes-past-midnight stored as an `Int`, edited as a time of day.
     private func binding(for storage: Binding<Int>) -> Binding<Date> {

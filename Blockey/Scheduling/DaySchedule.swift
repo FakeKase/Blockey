@@ -122,4 +122,143 @@ enum DaySchedule {
         TimeRange(start: timeOfDay(startMinute, on: date, calendar: calendar),
                   end: timeOfDay(endMinute, on: date, calendar: calendar))
     }
+
+    // MARK: Plannable window
+
+    /// The part of `window` that planning may still use, for the day `selectedDate` as seen from
+    /// `now`.
+    ///
+    /// - Today: from now (never earlier) to the end of the window. Counting this morning's
+    ///   elapsed hours as free, or offering them as slots, is wrong by lunchtime. Once now is
+    ///   past the end of the window the result is empty, not backwards.
+    /// - A future day: the whole window, unchanged.
+    /// - A day that has fully passed: an **empty** window, at the window's start. Empty rather
+    ///   than nil so every caller that already feeds a window to `gaps` just finds no gaps, and
+    ///   Fill day, Place and the free-time tap all refuse a past day without a special case.
+    ///
+    /// "Day" is the calendar day of `now`, not the view's real-clock `isToday`; the demo pins
+    /// `now` to a time on the real today, so the two agree everywhere the app runs.
+    static func plannableWindow(window: TimeRange,
+                                selectedDate: Date,
+                                now: Date,
+                                calendar: Calendar = .current) -> TimeRange {
+        if isPastDay(selectedDate, now: now, calendar: calendar) {
+            return TimeRange(start: window.start, end: window.start)
+        }
+        guard calendar.startOfDay(for: selectedDate) == calendar.startOfDay(for: now) else { return window }
+        return TimeRange(start: Swift.max(window.start, now), end: window.end)
+    }
+
+    /// Whether `selectedDate` is a calendar day before the day `now` falls on. The one test for
+    /// "this day has passed": `plannableWindow` is built on it, and so is the stamping guard.
+    ///
+    /// It is a separate question from an empty `plannableWindow`, which today also becomes once
+    /// now is past the end of the window. That day is still open for stamping (the rows go to
+    /// the inbox), where a past day takes nothing.
+    static func isPastDay(_ selectedDate: Date, now: Date, calendar: Calendar = .current) -> Bool {
+        calendar.startOfDay(for: selectedDate) < calendar.startOfDay(for: now)
+    }
+
+    // MARK: Tapping free time
+
+    /// Why a tap on the timeline did not become a block.
+    enum TapRejection: Equatable, Sendable {
+        /// The tap landed on a meeting or one of your own blocks. The caller says nothing.
+        case busy
+        /// The free gap under the tap is shorter than the minimum block.
+        case tooShort
+        /// The tap is before now (today), or the day has passed.
+        case passed
+        /// The tap is outside the planning window (Settings, "Day starts" and "Day ends").
+        case outsideHours
+    }
+
+    /// Where a tap on the timeline puts a new block.
+    enum TapResolution: Equatable, Sendable {
+        /// `start` is where the block begins. `room` is the time from `start` to the end of the
+        /// gap, never less than the minimum duration: the longest block that fits there.
+        case slot(start: Date, room: TimeInterval)
+        case rejected(TapRejection)
+    }
+
+    /// The shortest block the app creates by tapping. Matches the summary line's "free" and the
+    /// shortest length chip.
+    static let minimumTapDuration: TimeInterval = 15 * 60
+
+    /// Turns a tapped time into a start, or says why not.
+    ///
+    /// Snap first, then clamp into the gap, the same order `TimelineCanvas.gapLayer` uses.
+    /// Clamping last is what keeps the block inside the gap: a gap that starts at 10:50 would
+    /// otherwise snap back to 10:45 and overlap the meeting that just ended. So fixed events win
+    /// by construction: the returned start and `start + minimumDuration` both lie inside a gap,
+    /// and gaps are what is left after `busy`.
+    ///
+    /// The gap is chosen by the *raw* tap, not the snapped time, because that is the area the
+    /// finger actually landed on.
+    ///
+    /// - Parameters:
+    ///   - window: the full planning window of the day. Decides `outsideHours`.
+    ///   - plannableWindow: see `plannableWindow(window:selectedDate:now:calendar:)`. Decides
+    ///     `passed`, and bounds the gaps.
+    static func resolveTap(at tapped: Date,
+                           busy: [TimeRange],
+                           window: TimeRange,
+                           plannableWindow: TimeRange,
+                           snapMinutes: Int,
+                           minimumDuration: TimeInterval = minimumTapDuration,
+                           calendar: Calendar = .current) -> TapResolution {
+        guard window.contains(tapped) else { return .rejected(.outsideHours) }
+        // An empty plannable window is a past day, or today after the window closed.
+        guard !plannableWindow.isEmpty, tapped >= plannableWindow.start else { return .rejected(.passed) }
+
+        let free = gaps(busy: busy, within: plannableWindow)
+        guard let gap = free.first(where: { $0.contains(tapped) }) else { return .rejected(.busy) }
+        guard gap.duration >= minimumDuration else { return .rejected(.tooShort) }
+
+        let snapped = snap(tapped, toMinutes: snapMinutes, calendar: calendar)
+        let latestStart = gap.end.addingTimeInterval(-minimumDuration)
+        let start = Swift.min(Swift.max(snapped, gap.start), Swift.max(gap.start, latestStart))
+        return .slot(start: start, room: gap.end.timeIntervalSince(start))
+    }
+
+    /// The first place a block of at least `minimumDuration` fits in `plannableWindow`, for the
+    /// "Add a block" button. Same snap-then-clamp as a tap, so it cannot overlap a meeting.
+    ///
+    /// The gap start is snapped *up*: rounding to nearest could move it earlier, which the clamp
+    /// would then have to repair, and rounding up reads as "the next quarter hour". Nil when no
+    /// gap is long enough; the caller disables the button and never invents a time.
+    static func firstFreeSlot(busy: [TimeRange],
+                              plannableWindow: TimeRange,
+                              snapMinutes: Int,
+                              minimumDuration: TimeInterval = minimumTapDuration,
+                              calendar: Calendar = .current) -> (start: Date, room: TimeInterval)? {
+        let free = gaps(busy: busy, within: plannableWindow, minimumDuration: minimumDuration)
+        guard let gap = free.first else { return nil }
+        let snapped = snap(gap.start, toMinutes: snapMinutes, calendar: calendar, rounding: .up)
+        let latestStart = gap.end.addingTimeInterval(-minimumDuration)
+        let start = Swift.min(Swift.max(snapped, gap.start), Swift.max(gap.start, latestStart))
+        return (start, gap.end.timeIntervalSince(start))
+    }
+
+    // MARK: Fitting a length
+
+    /// A wanted length (a chip, or a suggestion's remembered one) limited to the free minutes.
+    /// Never more than `availableMinutes`, never negative.
+    static func fitMinutes(_ wanted: Int, availableMinutes: Int) -> Int {
+        Swift.max(0, Swift.min(wanted, availableMinutes))
+    }
+
+    /// Whole minutes in `room`. Rounded down: a block must not claim a minute that is not free.
+    static func availableMinutes(room: TimeInterval) -> Int {
+        Int((Swift.max(0, room) / 60).rounded(.down))
+    }
+
+    /// The length a fresh sheet starts on: `preferred` if it fits, else the longest preset that
+    /// does. Nil when not even the shortest preset fits.
+    static func defaultMinutes(preferred: Int = 30,
+                               presets: [Int],
+                               availableMinutes: Int) -> Int? {
+        if preferred <= availableMinutes { return preferred }
+        return presets.filter { $0 <= availableMinutes }.max()
+    }
 }
