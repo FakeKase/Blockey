@@ -36,8 +36,8 @@ struct CategoryPaletteTests {
 
     @Test func onFillIsTheModesInkForEverySwatch() {
         for s in CategoryPalette.swatches {
-            #expect(s.colors.light.onFill == .black, "\(s.name)")
-            #expect(s.colors.dark.onFill == .white, "\(s.name)")
+            #expect(s.colors.light.onFill == InkPrimary.light, "\(s.name)")
+            #expect(s.colors.dark.onFill == InkPrimary.dark, "\(s.name)")
         }
     }
 

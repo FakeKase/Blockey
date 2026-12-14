@@ -20,7 +20,7 @@ struct CustomCategoryColorTests {
 
     @Test func deriveKeepsTheModesInkForOnFill() {
         let c = CustomCategoryColor.derive(from: SRGB(rgb: 0x3A7BD5))
-        #expect(c.light.onFill == .black && c.dark.onFill == .white)
+        #expect(c.light.onFill == InkPrimary.light && c.dark.onFill == InkPrimary.dark)
     }
 
     @Test func deriveIgnoresThePicksLightness() {

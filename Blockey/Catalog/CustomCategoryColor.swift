@@ -55,7 +55,7 @@ enum CustomCategoryColor {
     }
 
     /// One picked colour becomes eight: the pick supplies hue and chroma, the targets supply
-    /// lightness, per mode. Gamut mapping lowers chroma only. `onFill` is the mode's ink.
+    /// lightness, per mode. Gamut mapping lowers chroma only. `onFill` is the mode's `inkPrimary` (D1).
     static func derive(from picked: SRGB, targets: DerivationTargets = .measured) -> CategoryColors {
         let p = CategoryColorMath.oklch(picked)
         let grey = p.c < targets.greyChroma
@@ -68,7 +68,8 @@ enum CustomCategoryColor {
         func record(_ m: ModeTargets, ink: SRGB) -> CategoryColorRecord {
             CategoryColorRecord(spine: role(m.spine), fill: role(m.fill), border: role(m.border), onFill: ink)
         }
-        return CategoryColors(light: record(targets.light, ink: .black), dark: record(targets.dark, ink: .white))
+        return CategoryColors(light: record(targets.light, ink: InkPrimary.light),
+                              dark: record(targets.dark, ink: InkPrimary.dark))
     }
 
     /// Every concern, worst first: low contrast, then looks-like-a-meeting, then close-to (in

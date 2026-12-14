@@ -67,6 +67,13 @@ struct DesignTokenContrastTests {
         }
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func primaryButtonLabelClearsItsFill(dark: Bool, destructive: Bool) {
+        // Reads the roles the style really draws, so swapping them back to a white label fails.
+        let roles = PrimaryButtonStyle.roles(isDestructive: destructive)
+        check(roles.label, on: roles.fill, atLeast: 4.5, dark: dark)
+    }
+
     @Test(arguments: [false, true])
     func armedSlotTextOnTheAccentWash(dark: Bool) {
         // "Tap to place": ink on the wash composited over the window band. Was 3.44 / 4.08 before.
@@ -78,8 +85,8 @@ struct DesignTokenContrastTests {
 
     @Test(arguments: [false, true])
     func inkOnEveryCategoryFill(dark: Bool) {
-        // The doc measures title ink as inkPrimary (open decision D1). The app does not draw it
-        // that way yet (onFill is still black/white), but the token must clear the bar when it does.
+        // The doc measures title ink as inkPrimary (open decision D1). onFill now is inkPrimary
+        // (E1), so this is also the floor for every category record.
         // Floor 4.5, aim 7 (dark Gold is the thin one, about 7.3).
         for swatch in CategoryPalette.swatches {
             let fill = swatch.colors.record(isDark: dark).fill

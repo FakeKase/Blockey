@@ -60,7 +60,7 @@ private struct PermissionPrompt: View {
                     Text(isRequesting ? "Requesting…" : "Continue")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.primary)
                 .controlSize(.large)
                 .disabled(isRequesting)
             } else {
@@ -69,7 +69,7 @@ private struct PermissionPrompt: View {
                         UIApplication.shared.open(url)
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.primary)
                 .controlSize(.large)
             }
         }

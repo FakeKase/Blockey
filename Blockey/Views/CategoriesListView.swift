@@ -13,6 +13,10 @@ struct CategoriesListView: View {
     @State private var archivePrompt: ArchivePrompt?
     @State private var failure: CategoryUsage.Failure?
 
+    /// Swipe actions always draw a white label, and the accent is now near-white in dark mode, so the
+    /// tint is the light-mode secondary ink in both appearances (white on it is about 8:1).
+    private static let swipeTint = Color(uiColor: ColorRole.inkSecondary.pair.light.uiColor)
+
     var body: some View {
         let active = catalog.activeInOrder()
         let archived = catalog.archived()
@@ -88,7 +92,7 @@ struct CategoriesListView: View {
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if canArchive {
                 Button { beginArchive(category) } label: { Label("Archive", systemImage: "archivebox") }
-                    .tint(.accentColor)
+                    .tint(Self.swipeTint)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -118,7 +122,7 @@ struct CategoriesListView: View {
         .buttonStyle(.plain)
         .swipeActions(edge: .leading, allowsFullSwipe: false) {
             Button { restore(category) } label: { Label("Restore", systemImage: "arrow.uturn.backward") }
-                .tint(.accentColor)
+                .tint(Self.swipeTint)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(category.name + ", archived")

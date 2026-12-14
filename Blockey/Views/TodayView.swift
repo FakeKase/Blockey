@@ -624,7 +624,7 @@ struct TodayView: View {
                         .minimumScaleFactor(0.8)
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.primary)
                 .disabled(slot == nil)
 
                 Button {
@@ -680,7 +680,7 @@ struct TodayView: View {
                     .typeRole(.control)
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.primary)
             .controlSize(.large)
         }
     }

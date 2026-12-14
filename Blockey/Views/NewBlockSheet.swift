@@ -197,7 +197,7 @@ struct NewBlockSheet: View {
                     .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                     .frame(maxWidth: .infinity, minHeight: Spacing.minTap)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.primary)
             .buttonBorderShape(.roundedRectangle(radius: Radius.card))
             .disabled(!canAdd)
             .accessibilityHint(hasTitle ? "" : "Type a title first")

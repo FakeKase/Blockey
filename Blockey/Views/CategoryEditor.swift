@@ -177,7 +177,7 @@ struct CategoryEditorSheet: View {
                         .fontWeight(.semibold)
                         .frame(maxWidth: .infinity, minHeight: 28)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.primary)
                 .disabled(!d.canRestore(in: catalog))
             } else {
                 Button { beginArchive(d) } label: {

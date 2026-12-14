@@ -26,6 +26,15 @@ struct ColorSurfaces: Hashable, Sendable {
     func mode(isDark: Bool) -> ModeSurfaces { isDark ? dark : light }
 }
 
+/// `inkPrimary` from `docs/design-tokens.md` section 4.2, which is also the accent and the text on
+/// every category fill (decision D1). It lives here, not in `Views/DesignSystem/ColorRole`, because
+/// the palette and the custom derivation are in Catalog and Catalog may not import Views. `ColorRole`
+/// reads these two, so the bytes have one copy.
+enum InkPrimary {
+    static let light = SRGB(rgb: 0x1A1917)
+    static let dark = SRGB(rgb: 0xF5F3F0)
+}
+
 /// The floors from ADR 005 (assessment table) and the redesign plan section 2. One place, so the
 /// assessment and its tests cannot drift apart.
 enum ColorFloors {

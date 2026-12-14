@@ -73,7 +73,7 @@ struct InboxTray: View {
                             .font(.headline)
                             .frame(maxWidth: .infinity, minHeight: 28)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.primary)
                     .disabled(!canFill)
                     if !canFill {
                         Text(fillReason)

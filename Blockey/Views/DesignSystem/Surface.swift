@@ -34,7 +34,8 @@ struct ColorPair: Hashable, Sendable {
 /// other places the doc says "equals canvas" (`timelineIn` dark, `timelineOut` light) do the same,
 /// so a future canvas change cannot leave the timeline zones behind.
 ///
-/// Nothing in the app reads these yet. Story 1 adds tokens and changes no view.
+/// Views read these through `ColorRole` already (Today, the composer); the rest of the
+/// screens still use system colours and move over in the later redesign stories.
 enum ColorRole: CaseIterable, Sendable {
     // Surfaces (section 4.1)
     case canvas, timelineIn, timelineOut, raised, controlFill, hairline, meetingFill, meetingEdge
@@ -67,7 +68,7 @@ enum ColorRole: CaseIterable, Sendable {
         case .meetingFill:
             return ColorPair(light: s.light.meetingFill, dark: s.dark.meetingFill)
         case .meetingEdge:     return ColorPair(light: 0xB9B5B0, dark: 0x5A5A5C)
-        case .inkPrimary:      return ColorPair(light: 0x1A1917, dark: 0xF5F3F0)
+        case .inkPrimary:      return ColorPair(light: InkPrimary.light, dark: InkPrimary.dark)
         case .inkSecondary:    return ColorPair(light: 0x4D4A47, dark: 0xA8A5A0)
         case .onFillSecondary: return ColorPair(light: 0x4D4A47, dark: 0xC9C6C1)
         case .inkTertiary:     return ColorPair(light: 0x86827E, dark: 0x7A7773)

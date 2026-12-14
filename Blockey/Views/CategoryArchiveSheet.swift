@@ -99,7 +99,7 @@ struct CategoryArchiveSheet: View {
                 Text(CategoryUsage.moveButtonTitle(count: prompt.tasks + prompt.rows))
                     .font(.headline).frame(maxWidth: .infinity, minHeight: 28)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.primary)
             .disabled(choice == nil)
             Button { run(nil) } label: {
                 Text(CategoryUsage.archiveWithoutMoving).frame(maxWidth: .infinity, minHeight: 28)

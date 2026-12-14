@@ -12,15 +12,16 @@ enum CategoryPalette {
         let colors: CategoryColors
     }
 
-    // onFill is the mode's ink, identical for all twelve.
+    // onFill is the mode's inkPrimary (D1), identical for all twelve. Pure black and white were
+    // harsher than the ink the rest of the app draws, and the fill floors hold with the softer pair.
     private static func swatch(_ name: String,
                                light: (UInt32, UInt32, UInt32),
                                dark: (UInt32, UInt32, UInt32)) -> Swatch {
         Swatch(name: name, colors: CategoryColors(
             light: CategoryColorRecord(spine: SRGB(rgb: light.0), fill: SRGB(rgb: light.1),
-                                       border: SRGB(rgb: light.2), onFill: .black),
+                                       border: SRGB(rgb: light.2), onFill: InkPrimary.light),
             dark: CategoryColorRecord(spine: SRGB(rgb: dark.0), fill: SRGB(rgb: dark.1),
-                                      border: SRGB(rgb: dark.2), onFill: .white)))
+                                      border: SRGB(rgb: dark.2), onFill: InkPrimary.dark)))
     }
 
     static let swatches: [Swatch] = [

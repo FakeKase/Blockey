@@ -292,8 +292,7 @@ struct PlanSheet: View {
                     .font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 28)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(shown.mode == .startOver ? .red : .accentColor)
+            .buttonStyle(.primary(destructive: shown.mode == .startOver))
             .disabled(shown.isConfirmDisabled)
             .accessibilityHint(shown.isConfirmDisabled ? "Nothing fits. Try another day." : "")
         }
