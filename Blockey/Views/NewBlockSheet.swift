@@ -127,7 +127,10 @@ struct NewBlockSheet: View {
                         lengthChipMinHeight: Spacing.minTap,
                         lastUsed: lastUsed,
                         onSuggestionApplied: { _ in fitDraftToRoom() },
-                        onLastUsedApplied: applyLastUsed
+                        onLastUsedApplied: applyLastUsed,
+                        // Through the same fit clamp as a suggestion, so a custom length can never
+                        // pass the free time even if the room shrank while the picker was open.
+                        onCustomLengthChosen: { setMinutes($0) }
                     )
 
                     if let lengthNote {

@@ -53,6 +53,9 @@ struct BlockComposerFields: View {
     var onSuggestionApplied: (TitleSuggestion) -> Void = { _ in }
     /// The "Same as last" chip. The host applies it, because it must respect the fit clamp.
     var onLastUsedApplied: (LastUsedBlock.Choice) -> Void = { _ in }
+    /// The Custom picker's Done. The sheet routes it through its fit clamp; the inbox has no slot,
+    /// so the default writes the draft directly.
+    var onCustomLengthChosen: ((Int) -> Void)?
 
     @Environment(\.categoryCatalog) private var catalog
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -61,6 +64,7 @@ struct BlockComposerFields: View {
     @State private var isChoosingCategory = false
     @State private var adoption: AdoptionOutcome?
     @State private var newCategory: CategoryEditorRequest?
+    @State private var isChoosingLength = false
 
     private var draftTitle: Binding<String> {
         Binding(get: { draft.title }, set: { draft.title = $0 })
@@ -76,6 +80,11 @@ struct BlockComposerFields: View {
             NavigationStack {
                 CategoryChoiceList(current: draft.category, onSelect: { draft.category = $0 },
                                    showsCancel: true, outcome: $adoption)
+            }
+        }
+        .sheet(isPresented: $isChoosingLength) {
+            CustomLengthPicker(current: draft.minutes, availableMinutes: availableMinutes) { minutes in
+                if let onCustomLengthChosen { onCustomLengthChosen(minutes) } else { draft.select(customMinutes: minutes) }
             }
         }
         // The New chip. The new category becomes the draft's, and the row scrolls to it.
@@ -142,9 +151,10 @@ struct BlockComposerFields: View {
 
     private static let newChipID = "new-category"
 
-    /// Duration chips and category chips (UI spec 1.4). Expanded: one horizontal row that scrolls
-    /// to the selected or new chip. Collapsed (more than eight, or an accessibility size): the
-    /// duration row, then the category chip on a line of its own so its chevron is never clipped.
+    /// Duration chips and category chips (UI spec 1.4). Expanded: a Length row, then a Category row
+    /// that scrolls to the selected or new chip. Collapsed (more than eight, or an accessibility
+    /// size): the duration row, then the category chip on a line of its own so its chevron is never
+    /// clipped.
     @ViewBuilder
     private var durationAndCategoryRows: some View {
         let layout = CategoryChoiceLayout(catalog: catalog, current: draft.category)
@@ -156,11 +166,18 @@ struct BlockComposerFields: View {
             }
             collapsedCategoryLine(layout)
         } else {
-            ScrollViewReader { proxy in
+            // Length and category are separate rows (owner request): two different decisions on
+            // one scrolling line made the category chips easy to miss and the length chips
+            // scroll away. Each row has its own small heading.
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                Text("Length").typeRole(.supporting)
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        durationChips
-                        Divider().frame(height: 18).padding(.horizontal, 2)
+                    HStack(spacing: 6) { durationChips }
+                        .padding(.horizontal, 1)
+                }
+                Text("Category").typeRole(.supporting)
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
                         // One labelled group, so VoiceOver announces "Category" once and each chip
                         // is read as an option inside it.
                         HStack(spacing: 6) {
@@ -170,21 +187,20 @@ struct BlockComposerFields: View {
                             }
                             newChip.id(Self.newChipID)
                         }
+                        .padding(.horizontal, 1)
                         .accessibilityElement(children: .contain)
                         .accessibilityLabel("Category")
                     }
-                    .padding(.horizontal, 1)
-                }
-                .task(id: ScrollKey(category: draft.category, count: layout.chipOrder.count)) {
-                    // Nil anchor: the least scrolling that brings the chip into view, so the
-                    // duration chips stay visible when the selected chip is already on screen.
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
-                        // The last chip is selected (a category just created, say): bring the New chip
-                        // into view with it, so the end of the row is never half cut off.
-                        if let last = layout.chipOrder.last, last.slug == layout.selectedSlug {
-                            proxy.scrollTo(Self.newChipID, anchor: .trailing)
-                        } else {
-                            proxy.scrollTo(layout.selectedSlug ?? CategoryCatalog.fallbackSlug)
+                    .task(id: ScrollKey(category: draft.category, count: layout.chipOrder.count)) {
+                        // Nil anchor: the least scrolling that brings the chip into view.
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
+                            // The last chip is selected (a category just created, say): bring the New chip
+                            // into view with it, so the end of the row is never half cut off.
+                            if let last = layout.chipOrder.last, last.slug == layout.selectedSlug {
+                                proxy.scrollTo(Self.newChipID, anchor: .trailing)
+                            } else {
+                                proxy.scrollTo(layout.selectedSlug ?? CategoryCatalog.fallbackSlug)
+                            }
                         }
                     }
                 }
@@ -192,14 +208,29 @@ struct BlockComposerFields: View {
         }
     }
 
+    /// The presets, then Custom. A length that is not a preset (a remembered 50, a cut 35, a
+    /// picked 3h 10m) is shown on the Custom chip rather than as a chip of its own, so there is one
+    /// place to see it and one place to change it.
     @ViewBuilder
     private var durationChips: some View {
-        ForEach(draft.durations, id: \.self) { minutes in
+        ForEach(ComposerDraft.presetDurations, id: \.self) { minutes in
             let fits = availableMinutes.map { minutes <= $0 } ?? true
             chip(label: SuggestionChipText.duration(minutes),
                  selected: draft.minutes == minutes,
                  isDisabled: !fits) { draft.select(minutes: minutes) }
         }
+        customChip
+    }
+
+    private var customChip: some View {
+        let custom = draft.customMinutes
+        // Nothing fits (under 5 free minutes): off, like a preset that is too long.
+        let hasRoom = !CustomLength.options(availableMinutes: availableMinutes).isEmpty
+        return chip(label: custom.map(CustomLength.label) ?? "Custom",
+                    selected: custom != nil,
+                    isDisabled: !hasRoom,
+                    spokenLabel: custom.map { "Custom length, \(SpokenDuration.text(minutes: $0))" } ?? "Custom length",
+                    hint: "Opens the length picker") { isChoosingLength = true }
     }
 
     /// The collapsed chip on its own line, fully visible: it is not inside the horizontal scroll
@@ -381,7 +412,8 @@ struct BlockComposerFields: View {
     }
 
     private func chip(label: String, tint: Color = .accentColor, selected: Bool,
-                      isDisabled: Bool = false, action: @escaping () -> Void) -> some View {
+                      isDisabled: Bool = false, spokenLabel: String? = nil, hint: String? = nil,
+                      action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label)
                 .font(.caption.weight(.medium))
@@ -398,6 +430,16 @@ struct BlockComposerFields: View {
         .disabled(isDisabled)
         // Same 30 percent as the disabled primary button (design-tokens 4.4).
         .opacity(isDisabled ? 0.3 : 1)
-        .accessibilityHint(isDisabled ? "Not enough free time" : "")
+        .accessibilityHint(isDisabled ? "Not enough free time" : (hint ?? ""))
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .modifier(OptionalSpokenLabel(label: spokenLabel))
+    }
+
+    /// A spoken label only where the drawn one would be read badly (`3h 10m`).
+    private struct OptionalSpokenLabel: ViewModifier {
+        let label: String?
+        func body(content: Content) -> some View {
+            if let label { content.accessibilityLabel(label) } else { content }
+        }
     }
 }

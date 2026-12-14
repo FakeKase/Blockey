@@ -52,6 +52,20 @@ struct ComposerDraft: Equatable {
         if extraMinutes != newMinutes { extraMinutes = nil }
     }
 
+    /// The length when it is not a preset, which is what the Custom chip shows. Nil on a preset,
+    /// so a custom 60 never makes a second chip next to "1h". Nil at zero too: a slot with no
+    /// free time leaves `minutes` at 0, and the chip must not read "0m" selected.
+    var customMinutes: Int? {
+        minutes <= 0 || Self.presetDurations.contains(minutes) ? nil : minutes
+    }
+
+    /// The Custom picker's Done. Equal to a preset selects that preset; anything else is kept as
+    /// the one-off extra length, the same state a remembered 50 already uses.
+    mutating func select(customMinutes custom: Int) {
+        minutes = custom
+        extraMinutes = Self.presetDurations.contains(custom) ? nil : custom
+    }
+
     mutating func resetTitle() {
         title = ""
         if extraMinutes != minutes { extraMinutes = nil }
