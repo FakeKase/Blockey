@@ -28,15 +28,16 @@ struct CategoryEmojiSection: View {
                     .accessibilityLabel("Type your own emoji")
             }
         } header: {
-            Text("Emoji")
+            Text("Emoji").sectionHeader()
         } footer: {
             if showsRequired {
                 Label { Text(CategoryEditorCopy.emojiRequired) } icon: {
-                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
+                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(ColorRole.destructive.color)
                 }
-                .foregroundStyle(.primary)
+                .typeRole(.label)
+                .foregroundStyle(ColorRole.inkPrimary.color)
             } else {
-                Text(CategoryEditorCopy.emojiFooter(canTypeOwn: canTypeOwn))
+                Text(CategoryEditorCopy.emojiFooter(canTypeOwn: canTypeOwn)).sectionFooter()
             }
         }
     }
@@ -52,16 +53,18 @@ struct CategoryEmojiSection: View {
                 if draft.hasEmoji {
                     CategoryGlyph(style: style, size: .largeTitle, tinted: true)
                 } else {
-                    Image(systemName: "face.smiling").font(.title).foregroundStyle(.secondary)
+                    Image(systemName: "face.smiling").font(TypeRole.glyph.font)
+                        .foregroundStyle(ColorRole.inkSecondary.color)
                 }
             }
             .frame(width: 56, height: 56)
             .background {
                 if draft.hasEmoji {
-                    RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.05))
+                    RoundedRectangle(cornerRadius: Radius.card).fill(ColorRole.controlFill.color)
                 } else {
-                    RoundedRectangle(cornerRadius: 12).strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
-                        .foregroundStyle(.secondary)
+                    RoundedRectangle(cornerRadius: Radius.card)
+                        .strokeBorder(style: StrokeStyle(lineWidth: Stroke.emphasis, dash: [4, 3]))
+                        .foregroundStyle(ColorRole.meetingEdge.color)
                 }
             }
             .accessibilityElement(children: .ignore)
@@ -81,19 +84,20 @@ struct CategoryEmojiSection: View {
         } label: {
             Group {
                 if Emoji.isSupported {
-                    Text(suggestion.emoji).font(.title2)
+                    Text(suggestion.emoji).font(TypeRole.glyph.font)
                 } else {
-                    Image(systemName: suggestion.symbolName).font(.title3).foregroundStyle(.primary)
+                    Image(systemName: suggestion.symbolName).font(TypeRole.glyph.font)
+                        .foregroundStyle(ColorRole.inkPrimary.color)
                 }
             }
             .frame(width: cell, height: cell)
             .overlay {
-                if selected { Circle().strokeBorder(Color.accentColor, lineWidth: 2) }
+                if selected { Circle().strokeBorder(Color.accentColor, lineWidth: Stroke.selection) }
             }
             .overlay(alignment: .topTrailing) {
                 if selected {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.caption)
+                        .font(.footnote)
                         .foregroundStyle(Color.accentColor, Color(uiColor: .systemBackground))
                         .accessibilityHidden(true)
                 }

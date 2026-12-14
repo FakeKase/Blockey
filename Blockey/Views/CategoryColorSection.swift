@@ -24,17 +24,17 @@ struct CategoryColorSection: View {
             otherRow
             previews
             if let line {
-                Label { Text(line).font(.footnote) } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                Label { Text(line).typeRole(.label) } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(ColorRole.warning.color)
                 }
-                .foregroundStyle(.primary)
+                .foregroundStyle(ColorRole.inkPrimary.color)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(ColorConcernCopy.spoken(line))
             }
         } header: {
-            Text("Colour")
+            Text("Colour").sectionHeader()
         } footer: {
-            if draft.usesCustomColor { Text(ColorConcernCopy.derivedNote) }
+            if draft.usesCustomColor { Text(ColorConcernCopy.derivedNote).sectionFooter() }
         }
         // Debounced one second after the last pick, so dragging in the picker is not read aloud.
         .task(id: AnnouncementKey(hex: draft.value.customColorHex, line: line)) {
@@ -50,7 +50,7 @@ struct CategoryColorSection: View {
     // MARK: Swatches
 
     private var swatchGrid: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: swatchSide), spacing: 12)], spacing: 12) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: swatchSide), spacing: 12)], spacing: Spacing.sm) {
             ForEach(Array(CategoryPalette.pickerOrder.enumerated()), id: \.element) { position, index in
                 swatch(index: index, position: position + 1)
             }
@@ -75,7 +75,7 @@ struct CategoryColorSection: View {
                     }
                 }
                 .padding(4)
-                .overlay { if selected { Circle().strokeBorder(Color.accentColor, lineWidth: 3) } }
+                .overlay { if selected { Circle().strokeBorder(Color.accentColor, lineWidth: Stroke.selection) } }
                 .frame(width: swatchSide, height: swatchSide)
                 .contentShape(Circle())
         }
@@ -92,12 +92,12 @@ struct CategoryColorSection: View {
     private var otherRow: some View {
         let custom = draft.usesCustomColor
         return ColorPicker(selection: pickerBinding, supportsOpacity: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.xs) {
                 if custom { Image(systemName: "checkmark").foregroundStyle(Color.accentColor).accessibilityHidden(true) }
                 Image(systemName: "paintpalette").accessibilityHidden(true)
                 Text("Other\u{2026}")
-                Spacer(minLength: 8)
-                if custom { Text("Custom").foregroundStyle(.secondary) }
+                Spacer(minLength: Spacing.xs)
+                if custom { Text("Custom").foregroundStyle(ColorRole.inkSecondary.color) }
             }
         }
         .frame(minHeight: 44)
@@ -146,10 +146,10 @@ struct CategoryColorSection: View {
         let name = CategoryCatalog.cleanedName(draft.value.name)
         let title = isDark ? "Dark" : "Light"
         return VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+            Text(title).typeRole(.supporting).accessibilityHidden(true)
             HStack(spacing: 0) {
-                Rectangle().fill(record.spine.color).frame(width: 3)
-                HStack(spacing: 6) {
+                Rectangle().fill(record.spine.color).frame(width: Stroke.spineWidth)
+                HStack(spacing: Spacing.xs) {
                     glyph(record)
                     Text(name.isEmpty ? "Name" : name)
                         .font(.footnote)
@@ -161,10 +161,10 @@ struct CategoryColorSection: View {
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .background(record.fill.color)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(record.border.color, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.chip))
+            .overlay(RoundedRectangle(cornerRadius: Radius.chip).strokeBorder(record.border.color, lineWidth: Stroke.hairline))
             .padding(12)
-            .background(canvas.color, in: RoundedRectangle(cornerRadius: 12))
+            .background(canvas.color, in: RoundedRectangle(cornerRadius: Radius.card))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)

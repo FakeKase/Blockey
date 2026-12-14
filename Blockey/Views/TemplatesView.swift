@@ -16,16 +16,22 @@ struct TemplatesView: View {
     @State private var newTemplateName = ""
     @State private var isAddingTemplate = false
 
+    @Environment(\.dynamicTypeSize) private var typeSize
     private let weekdaySymbols = Calendar.current.weekdaySymbols
 
     var body: some View {
         NavigationStack {
             List {
-                Section("Your week") {
+                Section {
                     ForEach(1...7, id: \.self) { weekday in
-                        HStack {
+                        // Stacked at accessibility sizes: side by side, the day name lost the width
+                        // contest and broke mid-word ("Wednes-day").
+                        let wrap = typeSize.isAccessibilitySize
+                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.xxs))
+                            : AnyLayout(HStackLayout())
+                        wrap {
                             Text(weekdaySymbols[weekday - 1])
-                            Spacer()
+                            if !typeSize.isAccessibilitySize { Spacer() }
                             Menu {
                                 Button("None") { assign(nil, to: weekday) }
                                 ForEach(templates) { template in
@@ -33,11 +39,14 @@ struct TemplatesView: View {
                                 }
                             } label: {
                                 Text(templateName(for: weekday) ?? "None")
-                                    .font(.subheadline)
-                                    .foregroundStyle(templateName(for: weekday) == nil ? .secondary : .primary)
+                                    .typeRole(.control)
+                                    .foregroundStyle(templateName(for: weekday) == nil
+                                                     ? ColorRole.inkSecondary.color : ColorRole.inkPrimary.color)
                             }
                         }
                     }
+                } header: {
+                    Text("Your week").sectionHeader()
                 }
 
                 Section {
@@ -45,11 +54,10 @@ struct TemplatesView: View {
                         NavigationLink {
                             TemplateEditor(template: template)
                         } label: {
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: Spacing.xxs) {
                                 Text(template.name)
                                 Text(subtitle(for: template))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .typeRole(.supporting)
                             }
                         }
                     }
@@ -61,10 +69,10 @@ struct TemplatesView: View {
                         Label("New template", systemImage: "plus")
                     }
                 } header: {
-                    Text("Templates")
+                    Text("Templates").sectionHeader()
                 } footer: {
                     if templates.contains(where: { $0.name == "Workday" || $0.name == "Weekend" }) {
-                        Text("Workday and Weekend are examples. Edit them or make your own.")
+                        Text("Workday and Weekend are examples. Edit them or make your own.").sectionFooter()
                     }
                 }
             }
@@ -86,8 +94,8 @@ struct TemplatesView: View {
     private func subtitle(for template: DayTemplate) -> String {
         let count = template.rows.count
         let minutes = template.rows.reduce(0) { $0 + $1.durationMinutes }
-        if count == 0 { return "Empty" }
-        return "\(count) block\(count == 1 ? "" : "s") · \(String(format: "%.1fh", Double(minutes) / 60))"
+        // The wording, and the `15h` and not `15.0h` rule, live in `TemplateCopy` where a test pins them.
+        return TemplateCopy.subtitle(blockCount: count, totalMinutes: minutes)
     }
 
     private func templateName(for weekday: Int) -> String? {
@@ -135,19 +143,18 @@ struct TemplateEditor: View {
                 TextField("Name", text: $template.name)
             }
 
-            Section("Blocks") {
+            Section {
                 ForEach(template.orderedRows) { row in
                     NavigationLink {
                         TemplateRowEditor(row: row)
                     } label: {
-                        HStack(spacing: 10) {
+                        HStack(spacing: Spacing.sm) {
                             CategoryGlyph(style: catalog.style(row.categorySlug))
                                 .frame(width: 24)
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: Spacing.xxs) {
                                 Text(row.title)
                                 Text("\(timeLabel(row.startMinuteOfDay)) · \(row.durationMinutes) min")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .typeRole(.supporting)
                             }
                         }
                     }
@@ -159,12 +166,14 @@ struct TemplateEditor: View {
                 } label: {
                     Label("Add block", systemImage: "plus")
                 }
+            } header: {
+                Text("Blocks").sectionHeader()
             }
 
             Section {
                 EmptyView()
             } footer: {
-                Text("When you add this template to a day, anything that clashes with a meeting moves to the next free slot. If nothing fits, it goes to your inbox instead of being dropped.")
+                Text("When you add this template to a day, anything that clashes with a meeting moves to the next free slot. If nothing fits, it goes to your inbox instead of being dropped.").sectionFooter()
             }
         }
         .navigationTitle(template.name.isEmpty ? "Template" : template.name)
@@ -206,7 +215,9 @@ struct TemplateRowEditor: View {
             }
             CategoryPickerSection(selection: categoryBinding)
         }
-        .navigationTitle("Block")
+        // The row's own title, as the template editor titles itself with the template's name. An
+        // emptied field falls back to "Block" so the bar is never blank.
+        .navigationTitle(row.title.isEmpty ? "Block" : row.title)
         .navigationBarTitleDisplayMode(.inline)
     }
 

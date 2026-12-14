@@ -27,18 +27,19 @@ struct CategoryArchiveSheet: View {
         NavigationStack {
             List {
                 Section {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: Spacing.xxs) {
                         // The full question wraps here; the navigation title stays short so a
                         // 24-character or Thai name is never truncated.
                         Text(CategoryUsage.archiveTitle(name: prompt.name))
-                            .font(.headline)
+                            .typeRole(.screenTitle)
                             .fixedSize(horizontal: false, vertical: true)
-                            .padding(.bottom, 4)
+                            .padding(.bottom, Spacing.xxs)
                             .accessibilityAddTraits(.isHeader)
-                        if let usage = CategoryUsage.sentence(tasks: prompt.tasks, rows: prompt.rows) { Text(usage) }
-                        Text(CategoryUsage.calendarNote).foregroundStyle(.secondary)
+                        if let usage = CategoryUsage.sentence(tasks: prompt.tasks, rows: prompt.rows) {
+                            Text(usage).typeRole(.paragraph)
+                        }
+                        Text(CategoryUsage.calendarNote).typeRole(.paragraph)
                     }
-                    .font(.subheadline)
                 }
                 Section {
                     ForEach(targets, id: \.slug) { target in
@@ -50,11 +51,11 @@ struct CategoryArchiveSheet: View {
                             .accessibilityAddTraits(choice == target.slug ? [.isButton, .isSelected] : .isButton)
                     }
                 } header: {
-                    Text(CategoryUsage.moveHeader)
+                    Text(CategoryUsage.moveHeader).sectionHeader()
                 } footer: {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(CategoryUsage.moveHelper)
-                        Text(CategoryUsage.withoutMovingNote(name: prompt.name))
+                    VStack(alignment: .leading, spacing: Spacing.xs) {
+                        Text(CategoryUsage.moveHelper).sectionFooter()
+                        Text(CategoryUsage.withoutMovingNote(name: prompt.name)).sectionFooter()
                     }
                 }
             }
@@ -73,11 +74,11 @@ struct CategoryArchiveSheet: View {
     }
 
     private func row(_ category: ResolvedCategory) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Spacing.sm) {
             CategoryTile(style: CategoryStyle(category))
-            Text(category.name).font(.body).foregroundStyle(.primary)
+            Text(category.name).typeRole(.rowTitle).foregroundStyle(ColorRole.inkPrimary.color)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
+            Spacer(minLength: Spacing.xs)
             if choice == category.slug {
                 Image(systemName: "checkmark").foregroundStyle(Color.accentColor).accessibilityHidden(true)
             }
@@ -87,17 +88,17 @@ struct CategoryArchiveSheet: View {
     }
 
     private var actions: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: Spacing.xs) {
             if failed {
-                Label { Text(CategoryUsage.archiveFailure(name: prompt.name)).font(.footnote) } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                Label { Text(CategoryUsage.archiveFailure(name: prompt.name)).typeRole(.label) } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(ColorRole.warning.color)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityLabel(ColorConcernCopy.spoken(CategoryUsage.archiveFailure(name: prompt.name)))
             }
             Button { run(choice) } label: {
                 Text(CategoryUsage.moveButtonTitle(count: prompt.tasks + prompt.rows))
-                    .font(.headline).frame(maxWidth: .infinity, minHeight: 28)
+                    .typeRole(.screenTitle).frame(maxWidth: .infinity, minHeight: 28)
             }
             .buttonStyle(.primary)
             .disabled(choice == nil)
@@ -106,8 +107,8 @@ struct CategoryArchiveSheet: View {
             }
             .buttonStyle(.bordered)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(.horizontal, Spacing.pageMargin)
+        .padding(.vertical, Spacing.xs)
         .background(.bar)
     }
 

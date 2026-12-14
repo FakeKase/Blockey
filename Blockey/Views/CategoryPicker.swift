@@ -20,8 +20,8 @@ struct CategoryTile: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 8).fill(style.fill)
-            RoundedRectangle(cornerRadius: 8).strokeBorder(style.border, lineWidth: 1)
+            RoundedRectangle(cornerRadius: Radius.chip).fill(style.fill)
+            RoundedRectangle(cornerRadius: Radius.chip).strokeBorder(style.border, lineWidth: Stroke.hairline)
             CategoryGlyph(style: style, size: .title3, tinted: false)
         }
         .frame(width: side, height: side)
@@ -113,11 +113,13 @@ struct CategoryChoiceList: View {
         let layout = CategoryChoiceLayout(catalog: catalog, current: current)
         List {
             if let off = layout.current {
-                Section("Current") {
+                Section {
                     row(off, selected: true)
                     if off.origin == .standIn, let slug = off.slug {
                         AdoptCategoryButton(slug: slug, outcome: $outcome)
                     }
+                } header: {
+                    Text("Current").sectionHeader()
                 }
             }
             Section {
@@ -155,16 +157,16 @@ struct CategoryChoiceList: View {
         } label: {
             HStack(spacing: 12) {
                 CategoryTile(style: style)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Spacing.xxs) {
                     Text(category.name)
-                        .font(.body)
-                        .foregroundStyle(.primary)
+                        .typeRole(.rowTitle)
+                        .foregroundStyle(ColorRole.inkPrimary.color)
                         .fixedSize(horizontal: false, vertical: true)
                     if let subtitle = CategoryPickerCopy.subtitle(for: category) {
-                        Text(subtitle).font(.footnote).foregroundStyle(.secondary)
+                        Text(subtitle).typeRole(.supporting)
                     }
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: Spacing.xs)
                 if selected {
                     Image(systemName: "checkmark").foregroundStyle(Color.accentColor).accessibilityHidden(true)
                 }
@@ -204,7 +206,7 @@ struct CategoryPickerSection: View {
                 CategoryChoiceList(current: selection, onSelect: choose, outcome: $outcome)
             } label: {
                 LabeledContent("Category") {
-                    HStack(spacing: 6) {
+                    HStack(spacing: Spacing.xs) {
                         CategoryGlyph(style: style, size: .body).frame(minWidth: 24)
                         Text(resolved.name).multilineTextAlignment(.trailing)
                     }
@@ -216,9 +218,8 @@ struct CategoryPickerSection: View {
             if status == .standIn, let slug = resolved.slug {
                 AdoptCategoryButton(slug: slug, outcome: $outcome)
             }
-        } header: {
-            Text("Category")
         } footer: {
+            // No header: the row inside is already labelled "Category".
             footer(for: resolved)
         }
         #if DEBUG && targetEnvironment(simulator)
@@ -232,10 +233,10 @@ struct CategoryPickerSection: View {
     @ViewBuilder
     private func footer(for resolved: ResolvedCategory) -> some View {
         switch outcome {
-        case .added(let name): Text(CategoryPickerCopy.adopted(name: name))
-        case .failed: Text(CategoryPickerCopy.adoptFailure)
+        case .added(let name): Text(CategoryPickerCopy.adopted(name: name)).sectionFooter()
+        case .failed: Text(CategoryPickerCopy.adoptFailure).sectionFooter()
         case nil:
-            if let text = CategoryPickerCopy.footer(for: resolved) { Text(text) }
+            if let text = CategoryPickerCopy.footer(for: resolved) { Text(text).sectionFooter() }
         }
     }
 

@@ -93,6 +93,8 @@ struct PlanSheet: View {
             }
         }
         .presentationDetents([.medium, .large], selection: $detent)
+        // Opaque, so the timeline cannot bleed through at the medium detent.
+        .presentationBackground(ColorRole.canvas.color)
         .onAppear {
             if shown.rows.count > 6 || typeSize.isAccessibilitySize { detent = .large }
         }
@@ -127,27 +129,26 @@ struct PlanSheet: View {
             } header: {
                 Text(subtitle)
                     .textCase(nil)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .padding(.bottom, 4)
+                    .typeRole(.paragraph)
+                    .padding(.bottom, Spacing.xxs)
             }
 
             if !placedRows.isEmpty {
                 Section {
                     ForEach(placedRows) { row in planRow(row) }
                 } header: {
-                    Text("On your day").accessibilityAddTraits(.isHeader)
+                    Text("On your day").sectionHeader().accessibilityAddTraits(.isHeader)
                 }
             }
             if !inboxRows.isEmpty {
                 Section {
                     ForEach(inboxRows) { row in planRow(row) }
                 } header: {
-                    Text("Goes to your inbox").accessibilityAddTraits(.isHeader)
+                    Text("Goes to your inbox").sectionHeader().accessibilityAddTraits(.isHeader)
                 }
             }
             if shown.droppedCount > 0 {
-                Section { Text(PlanCopy.zeroLength(count: shown.droppedCount)).font(.footnote).foregroundStyle(.secondary) }
+                Section { Text(PlanCopy.zeroLength(count: shown.droppedCount)).typeRole(.supporting) }
             }
         }
         .listStyle(.insetGrouped)
@@ -167,15 +168,16 @@ struct PlanSheet: View {
         let time = row.timeText(format)
         // `noteText` is the model's wording and is not reworded here.
         let note = row.noteText(format)
-        return HStack(alignment: .top, spacing: 10) {
+        return HStack(alignment: .top, spacing: Spacing.sm) {
             Image(systemName: symbol)
-                .foregroundStyle(.secondary)
-                .frame(width: 22)
+                .foregroundStyle(ColorRole.inkSecondary.color)
+                // A minimum, not a width: the symbol scales with Dynamic Type and overran 24pt.
+                .frame(minWidth: 24)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(row.title).font(.body)
-                if let time { Text(time).font(.subheadline).foregroundStyle(.secondary) }
-                if let note { Text(note).font(.caption).foregroundStyle(.secondary) }
+            VStack(alignment: .leading, spacing: Spacing.xxs) {
+                Text(row.title).typeRole(.rowTitle).foregroundStyle(ColorRole.inkPrimary.color)
+                if let time { Text(time).typeRole(.time).foregroundStyle(ColorRole.inkSecondary.color) }
+                if let note { Text(note).typeRole(.supporting) }
             }
         }
         .accessibilityElement(children: .ignore)
@@ -189,7 +191,7 @@ struct PlanSheet: View {
     }
 
     private var keepOrStartOver: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             modePicker
 
             if mode == .startOver {
@@ -197,18 +199,18 @@ struct PlanSheet: View {
                                                    untagged: untaggedCount,
                                                    kept: keptCount,
                                                    dayPhrase: dayPhrase), id: \.self) { line in
-                    HStack(alignment: .top, spacing: 8) {
+                    HStack(alignment: .top, spacing: Spacing.xs) {
                         Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(ColorRole.warning.color)
                             .accessibilityHidden(true)
-                        Text(line).font(.footnote).foregroundStyle(.primary)
+                        Text(line).typeRole(.label).foregroundStyle(ColorRole.inkPrimary.color)
                     }
                     .accessibilityElement(children: .combine)
                 }
             }
         }
         .listRowBackground(Color.clear)
-        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+        .listRowInsets(EdgeInsets(top: Spacing.xxs, leading: 0, bottom: Spacing.xxs, trailing: 0))
     }
 
     @ViewBuilder
@@ -228,9 +230,9 @@ struct PlanSheet: View {
     }
 
     private var staleNote: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.xs) {
             Image(systemName: "arrow.triangle.2.circlepath").accessibilityHidden(true)
-            Text("Your day changed, here\u{2019}s the new plan.").font(.footnote.weight(.medium))
+            Text("Your day changed, here\u{2019}s the new plan.").typeRole(.label)
             Spacer(minLength: 0)
         }
         .accessibilityElement(children: .combine)
@@ -239,11 +241,11 @@ struct PlanSheet: View {
     }
 
     private func warningRow(_ text: String) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.xs) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
+                .foregroundStyle(ColorRole.warning.color)
                 .accessibilityHidden(true)
-            Text(text).font(.footnote.weight(.medium))
+            Text(text).typeRole(.label)
             Spacer(minLength: 0)
         }
         .accessibilityElement(children: .combine)
@@ -251,54 +253,54 @@ struct PlanSheet: View {
 
     @ViewBuilder
     private var emptyTemplate: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: Spacing.sm) {
             if let name = template?.name {
-                Text("This template is empty").font(.headline)
+                Text("This template is empty").typeRole(.screenTitle)
                 Text("Add a few rows to \(name), then come back.")
-                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .typeRole(.supporting).multilineTextAlignment(.center)
                 Button("Edit \(name)", action: onEditTemplate)
                     .buttonStyle(.bordered)
             } else {
-                Text("No template for \(dayPhrase)").font(.headline)
+                Text("No template for \(dayPhrase)").typeRole(.screenTitle)
                 Text("Choose one in Templates, then come back.")
-                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .typeRole(.supporting).multilineTextAlignment(.center)
                 Button("Open Templates", action: onEditTemplate)
                     .buttonStyle(.bordered)
             }
         }
-        .padding(32)
+        .padding(Spacing.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var confirmBar: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: Spacing.xs) {
             if shown.nothingFits {
                 Text(PlanCopy.nothingFits(isToday: inputs.isToday))
-                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .typeRole(.supporting).multilineTextAlignment(.center)
                 if inputs.isToday {
                     Button(action: onTryTomorrow) {
                         Text("Try tomorrow")
-                            .font(.subheadline.weight(.medium))
-                            .frame(minHeight: 44)
+                            .typeRole(.control)
+                            .frame(minHeight: Spacing.minTap)
                             .contentShape(Rectangle())
                     }
                 }
             } else {
                 Text(PlanCopy.countLine(for: shown))
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .typeRole(.supporting)
             }
             Button(action: confirm) {
                 Text(PlanCopy.confirmTitle(for: shown, deleting: editable.count, dayPhrase: dayPhrase))
-                    .font(.headline)
+                    .typeRole(.screenTitle)
                     .frame(maxWidth: .infinity, minHeight: 28)
             }
             .buttonStyle(.primary(destructive: shown.mode == .startOver))
             .disabled(shown.isConfirmDisabled)
             .accessibilityHint(shown.isConfirmDisabled ? "Nothing fits. Try another day." : "")
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 10)
-        .padding(.bottom, 8)
+        .padding(.horizontal, Spacing.pageMargin)
+        .padding(.top, Spacing.sm)
+        .padding(.bottom, Spacing.xs)
         .frame(maxWidth: .infinity)
         .background(.bar)
     }

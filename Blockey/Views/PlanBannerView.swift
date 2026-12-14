@@ -99,7 +99,7 @@ struct PlanBannerView: View {
             if banner.undo != nil {
                 Button(action: onUndo) {
                     Text("Undo")
-                        .font(.subheadline.weight(.semibold))
+                        .typeRole(.chipTitle)
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
@@ -118,7 +118,7 @@ struct PlanBannerView: View {
         .padding(.leading, 12)
         .padding(.trailing, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 11))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Radius.card))
         .transition(.move(edge: .bottom).combined(with: .opacity))
         .accessibilityElement(children: .contain)
         .accessibilityAction(.escape, onDismiss)
@@ -128,25 +128,25 @@ struct PlanBannerView: View {
 
     private var message: some View {
         Button(action: banner.action == nil ? onDismiss : onAction) {
-            HStack(spacing: 7) {
+            HStack(spacing: Spacing.xs) {
                 Image(systemName: banner.isWarning ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                    .font(.caption)
+                    .font(.footnote)
                     .foregroundStyle(banner.isWarning ? Color.orange : Color.green)
                     .accessibilityHidden(true)
                 Text(banner.text)
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(.primary)
+                    .typeRole(.label)
+                    .foregroundStyle(ColorRole.inkPrimary.color)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 if banner.action != nil {
                     Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
+                        .font(.footnote.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                 }
             }
-            .padding(.vertical, 9)
+            .padding(.vertical, Spacing.xs)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }

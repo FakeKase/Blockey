@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import UIKit
 @testable import Blockey
 
 /// Story 1 (#11): the contrast table of `docs/design-tokens.md` section 5, recomputed from the
@@ -119,5 +120,67 @@ struct DesignTokenContrastTests {
         // (1.06, open decision D3), so the bar here is "not zero", not a design judgement.
         #expect(M.contrastRatio(c(.timelineIn, dark), c(.timelineOut, dark)) > 1.05)
         #expect(M.contrastRatio(c(.raised, dark), c(.canvas, dark)) > 1.05)
+    }
+
+    // MARK: E7 (#17): the surfaces the sheets and Settings really draw on
+
+    /// What sits behind sheet text that is not a `ColorRole`: Form and List use the system grouped
+    /// colours, and a sheet's own page is the system background. Resolved from the real `UIColor`
+    /// for each appearance and for the base and elevated levels (a sheet is elevated), so the test
+    /// measures what ships and follows Apple if it retunes them. Nothing is typed from memory.
+    private static let systemSurfaces: [(name: String, color: UIColor)] = [
+        ("systemGroupedBackground", .systemGroupedBackground),
+        ("secondarySystemGroupedBackground", .secondarySystemGroupedBackground),
+        ("systemBackground", .systemBackground),
+    ]
+
+    private static func resolved(_ color: UIColor, dark: Bool, elevated: Bool) -> SRGB {
+        let traits = UITraitCollection(traitsFrom: [
+            UITraitCollection(userInterfaceStyle: dark ? .dark : .light),
+            UITraitCollection(userInterfaceLevel: elevated ? .elevated : .base),
+        ])
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        color.resolvedColor(with: traits).getRed(&r, green: &g, blue: &b, alpha: &a)
+        return SRGB(r: Double(r), g: Double(g), b: Double(b))
+    }
+
+    @Test(arguments: [false, true])
+    func sheetTextClearsEverySurfaceItIsDrawnOn(dark: Bool) {
+        // Section footers, headers and `supporting` text are inkSecondary; titles are inkPrimary.
+        for (surface, elevated) in Self.systemSurfaces.flatMap({ s in [false, true].map { (s, $0) } }) {
+            let bg = Self.resolved(surface.color, dark: dark, elevated: elevated)
+            for fg in [ColorRole.inkPrimary, .inkSecondary] {
+                let r = M.contrastRatio(c(fg, dark), bg)
+                #expect(r >= 4.5, "\(fg) on \(surface.name) elevated=\(elevated) \(dark ? "dark" : "light"): \(r)")
+            }
+            // Signal ink the sheets use for an icon beside text, and the destructive row label.
+            for fg in [ColorRole.destructive, .warning] {
+                let r = M.contrastRatio(c(fg, dark), bg)
+                #expect(r >= 4.5, "\(fg) on \(surface.name) elevated=\(elevated) \(dark ? "dark" : "light"): \(r)")
+            }
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func composerChipsAndTheTitleFieldAreReadableOnControlFill(dark: Bool) {
+        // Title field, length chips, unselected category chips and the New chip all sit on
+        // controlFill (or a page) with inkPrimary; placeholder and `supporting` on it need 4.5.
+        for fg in [ColorRole.inkPrimary, .inkSecondary] {
+            check(fg, on: .controlFill, atLeast: 4.5, dark: dark)
+        }
+        // The outline of an unfilled chip and the unselected-chip edge are a non-text mark.
+        for bg in [ColorRole.canvas, .raised] {
+            check(.inkTertiary, on: bg, atLeast: 3, dark: dark)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func selectedCategoryChipTextClearsItsFill(dark: Bool) {
+        // The selected composer chip is the category's fill with inkPrimary text and a check mark.
+        for swatch in CategoryPalette.swatches {
+            let fill = swatch.colors.record(isDark: dark).fill
+            let r = M.contrastRatio(c(.inkPrimary, dark), fill)
+            #expect(r >= 4.5, "\(swatch.name) chip text \(dark ? "dark" : "light"): \(r)")
+        }
     }
 }

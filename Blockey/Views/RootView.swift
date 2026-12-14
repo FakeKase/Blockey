@@ -35,22 +35,22 @@ private struct PermissionPrompt: View {
     @Environment(\.categoryCatalog) private var catalog
 
     var body: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: Spacing.lg) {
             Image(systemName: "calendar.day.timeline.left")
                 .font(.system(size: 52, weight: .light))
                 .foregroundStyle(catalog.style(CategoryCatalog.fallbackSlug).spine)
 
             Text("Blockey plans around your real day")
-                .font(.title2.weight(.semibold))
+                .typeRole(.stateTitle)
                 .multilineTextAlignment(.center)
 
             Text(state == .asking
                  ? "It needs access to your calendar to see your meetings, and to save your time blocks where the rest of your devices can see them."
                  : "Calendar access is off. Turn it on in Settings › Privacy & Security › Calendars › Blockey.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+                .typeRole(.rowTitle)
+                .foregroundStyle(ColorRole.inkSecondary.color)
                 .multilineTextAlignment(.center)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, Spacing.xs)
 
             if state == .asking, let action {
                 Button {
@@ -73,6 +73,6 @@ private struct PermissionPrompt: View {
                 .controlSize(.large)
             }
         }
-        .padding(32)
+        .padding(Spacing.xl)
     }
 }

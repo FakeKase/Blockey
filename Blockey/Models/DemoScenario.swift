@@ -44,6 +44,11 @@ enum DemoScenario {
         ProcessInfo.processInfo.arguments.contains("-blockeySettings")
     }
 
+    /// `-blockeyTemplates` opens the Templates sheet, for screenshots without a tap.
+    static var wantsTemplates: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeyTemplates")
+    }
+
     /// `-blockeyInbox` opens the inbox tray at its medium height.
     static var wantsInbox: Bool {
         ProcessInfo.processInfo.arguments.contains("-blockeyInbox")

@@ -37,14 +37,15 @@ struct CategoriesListView: View {
             } footer: {
                 Text(onlyOne ? CategoryUsage.lastOneFooter
                              : "Tap Edit to reorder. This order is used wherever you pick a category.")
+                    .sectionFooter()
             }
             if !archived.isEmpty {
                 Section {
                     ForEach(archived, id: \.slug) { archivedRow($0) }
                 } header: {
-                    Text("Archived")
+                    Text("Archived").sectionHeader()
                 } footer: {
-                    Text("Archived categories stay on the blocks that use them. They just aren\u{2019}t offered for new work.")
+                    Text("Archived categories stay on the blocks that use them. They just aren\u{2019}t offered for new work.").sectionFooter()
                 }
             }
         }
@@ -132,16 +133,16 @@ struct CategoriesListView: View {
     }
 
     private func rowLabel(_ category: ResolvedCategory, subtitle: String?) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Spacing.sm) {
             CategoryTile(style: CategoryStyle(category))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(category.name).font(.body).foregroundStyle(.primary)
+            VStack(alignment: .leading, spacing: Spacing.xxs) {
+                Text(category.name).typeRole(.rowTitle).foregroundStyle(ColorRole.inkPrimary.color)
                     .fixedSize(horizontal: false, vertical: true)
-                if let subtitle { Text(subtitle).font(.footnote).foregroundStyle(.secondary) }
+                if let subtitle { Text(subtitle).typeRole(.supporting) }
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: Spacing.xs)
             Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
-                .foregroundStyle(.tertiary).accessibilityHidden(true)
+                .foregroundStyle(ColorRole.inkTertiary.color).accessibilityHidden(true)
         }
         .frame(minHeight: 44)
         .contentShape(Rectangle())

@@ -6,8 +6,7 @@ import SwiftUI
 /// point size. The canvas cap (`...accessibility1`) is applied once on the timeline container by
 /// Story 4, not per role.
 ///
-/// Nothing applies these yet; `.caption` is still in use in the views and is retired by the
-/// stories that own those files.
+/// The old small text style is retired: every view maps to one of these roles (E7 finished the sweep).
 enum TypeRole: CaseIterable, Sendable {
     case dayTitle, stateTitle, screenTitle, rowTitle
     case chipTitle, chipTitleCompact, control
@@ -81,5 +80,18 @@ extension View {
     /// foreground, as the token table specifies; every other role leaves colour to the caller.
     func typeRole(_ role: TypeRole) -> some View {
         modifier(TypeRoleModifier(role: role))
+    }
+}
+
+extension View {
+    /// A Form or List section footer. The system footer is `secondaryLabel`, about 3.2:1 on the
+    /// light grouped background, under the 4.5 the sheets are held to; the role puts it on
+    /// `inkSecondary`, which `DesignTokenContrastTests` measures on every surface a sheet uses.
+    func sectionFooter() -> some View { typeRole(.supporting) }
+
+    /// A Form or List section header, same reason as `sectionFooter`. Keeps the system's
+    /// uppercasing (the caller does not strip it), so only size, weight and ink change.
+    func sectionHeader() -> some View {
+        typeRole(.label).foregroundStyle(ColorRole.inkSecondary.color)
     }
 }

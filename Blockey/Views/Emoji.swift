@@ -73,7 +73,7 @@ struct CategoryGlyph: View {
         } else {
             Image(systemName: style.symbolName)
                 .font(size)
-                .foregroundStyle(tinted ? AnyShapeStyle(style.spine) : AnyShapeStyle(.primary))
+                .foregroundStyle(tinted ? AnyShapeStyle(style.spine) : AnyShapeStyle(ColorRole.inkPrimary.color))
         }
     }
 }
@@ -92,7 +92,7 @@ struct EmojiIllustration: View {
         } else {
             Image(systemName: symbolName)
                 .font(.system(size: size * 0.9, weight: .light))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(ColorRole.inkTertiary.color)
         }
     }
 }

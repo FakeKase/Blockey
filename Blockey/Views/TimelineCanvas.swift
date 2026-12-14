@@ -434,6 +434,8 @@ struct TimelineCanvas: View {
         Capsule()
             .fill(ColorRole.onFillSecondary.color)
             .frame(width: 26, height: 3)
+            // Deliberate exception to the spacing scale: 3 pt lifts the 3 pt bar off the block's
+            // bottom edge, and neither 4 (xxs) nor 0 reads as a grabber there.
             .padding(.bottom, 3)
             .contentShape(Rectangle().inset(by: -10))
             .highPriorityGesture(

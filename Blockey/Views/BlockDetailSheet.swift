@@ -61,13 +61,17 @@ struct BlockDetailSheet: View {
                         onDelete()
                         dismiss()
                     } label: {
+                        // System red on white is 3.6:1; the role is the measured pair.
                         Label("Delete block", systemImage: "trash")
+                            .foregroundStyle(ColorRole.destructive.color)
                     }
                 } footer: {
-                    Text("This block lives in your Blockey calendar, so changes show up in Calendar too.")
+                    Text("This block lives in your Blockey calendar, so changes show up in Calendar too.").sectionFooter()
                 }
             }
-            .navigationTitle("Block")
+            // The block's own title (the saved one, not the field being typed in, so the bar does
+            // not rewrite itself on every keystroke). "Block" only if the title is empty.
+            .navigationTitle(block.title.isEmpty ? "Block" : block.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

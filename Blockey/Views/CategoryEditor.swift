@@ -71,7 +71,7 @@ struct CategoryEditorSheet: View {
             banner(for: d.mode)
             if saveFailed {
                 Section { Label { Text(CategoryEditorCopy.saveFailure) } icon: {
-                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
+                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(ColorRole.destructive.color)
                 } }
             }
             nameSection(draft, problem: problem)
@@ -145,14 +145,14 @@ struct CategoryEditorSheet: View {
                 .accessibilityLabel("Name")
             if nameTouched, let problem {
                 Label { Text(CategoryEditorCopy.nameMessage(problem, catalog: catalog)) } icon: {
-                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
+                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(ColorRole.destructive.color)
                 }
-                .font(.footnote)
+                .typeRole(.label)
             }
         } header: {
-            Text("Name")
+            Text("Name").sectionHeader()
         } footer: {
-            if CategoryNameField.isAtCap(draft.wrappedValue.value.name) { Text(CategoryNameField.capFooter) }
+            if CategoryNameField.isAtCap(draft.wrappedValue.value.name) { Text(CategoryNameField.capFooter).sectionFooter() }
         }
     }
 
@@ -188,9 +188,9 @@ struct CategoryEditorSheet: View {
                 .disabled(!canArchive || d.nameProblem(in: catalog) != nil || !d.hasEmoji)
             }
         } footer: {
-            VStack(alignment: .leading, spacing: 8) {
-                if !canArchive, !(d.mode.isArchivedMode) { Text(CategoryUsage.lastOneFooter) }
-                Text(CategoryEditorCopy.pastBlocksFooter)
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                if !canArchive, !(d.mode.isArchivedMode) { Text(CategoryUsage.lastOneFooter).sectionFooter() }
+                Text(CategoryEditorCopy.pastBlocksFooter).sectionFooter()
             }
         }
     }

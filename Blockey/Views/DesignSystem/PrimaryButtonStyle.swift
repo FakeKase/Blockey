@@ -21,8 +21,8 @@ struct PrimaryButtonStyle: ButtonStyle {
         let large = controlSize == .large || controlSize == .extraLarge
         configuration.label
             .foregroundStyle(roles.label.color)
-            .padding(.horizontal, large ? 20 : 14)
-            .padding(.vertical, large ? 14 : 8)
+            .padding(.horizontal, large ? Spacing.lg : Spacing.md)
+            .padding(.vertical, large ? Spacing.md : Spacing.xs)
             .background(Capsule().fill(roles.fill.color))
             // Same dimming the system style applies, so disabled and pressed still read.
             .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.4)

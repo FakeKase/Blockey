@@ -48,22 +48,24 @@ struct SettingsView: View {
                     DatePicker("Day starts", selection: binding(for: $dayStartMinute), displayedComponents: .hourAndMinute)
                     DatePicker("Day ends", selection: binding(for: $dayEndMinute), displayedComponents: .hourAndMinute)
                 } header: {
-                    Text("Planning window")
+                    Text("Planning window").sectionHeader()
                 } footer: {
-                    Text("Blockey only looks for free time inside these hours. Meetings outside them still show, dimmed.")
+                    Text("Blockey only looks for free time inside these hours. Meetings outside them still show, dimmed.").sectionFooter()
                 }
 
-                Section("Snap") {
+                Section {
                     Picker("Snap to", selection: $snapMinutes) {
                         ForEach([5, 10, 15, 30], id: \.self) { Text("\($0) min").tag($0) }
                     }
                     .pickerStyle(.segmented)
+                } header: {
+                    Text("Snap").sectionHeader()
                 }
 
                 Section {
                     Toggle("Skip preview", isOn: $skipPlanPreview)
                 } footer: {
-                    Text("Add your template with one tap, without checking the plan first. You can undo it. Days that already have blocks always show the preview.")
+                    Text("Add your template with one tap, without checking the plan first. You can undo it. Days that already have blocks always show the preview.").sectionFooter()
                 }
 
                 Section {
@@ -71,26 +73,26 @@ struct SettingsView: View {
                         CategoriesListView()
                     } label: {
                         LabeledContent("Categories") {
-                            Text("\(catalog.activeInOrder().count)").foregroundStyle(.secondary)
+                            Text("\(catalog.activeInOrder().count)").foregroundStyle(ColorRole.inkSecondary.color)
                         }
                     }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Categories, \(catalog.activeInOrder().count)")
                     .accessibilityAddTraits(.isButton)
                 } footer: {
-                    Text("Names, emoji and colours for your blocks. Changing one updates everything that uses it.")
+                    Text("Names, emoji and colours for your blocks. Changing one updates everything that uses it.").sectionFooter()
                 }
 
                 Section {
-                    Toggle("Alert at block start", isOn: $alarmEnabled)
+                    Toggle("Remind me about blocks", isOn: $alarmEnabled)
                     if alarmEnabled {
                         Stepper(alarmMinutesBefore == 0 ? "At start time" : "\(alarmMinutesBefore) min before",
                                 value: $alarmMinutesBefore, in: 0...60, step: 5)
                     }
                 } header: {
-                    Text("Alerts")
+                    Text("Alerts").sectionHeader()
                 } footer: {
-                    Text("Alerts are set on the calendar event itself, so they fire through Calendar and need no extra notification permission.")
+                    Text("Alerts are set on the calendar event itself, so they fire through Calendar and need no extra notification permission.").sectionFooter()
                 }
 
                 Section {
@@ -99,34 +101,34 @@ struct SettingsView: View {
                             HStack(spacing: 8) {
                                 Circle()
                                     .fill(Color(cgColor: calendar.cgColor))
-                                    .frame(width: 9, height: 9)
+                                    .frame(width: 9, height: 9) // a calendar swatch dot, not spacing
                                 Text(calendar.title)
                             }
                         }
                     }
                 } header: {
-                    Text("Plan around these calendars")
+                    Text("Plan around these calendars").sectionHeader()
                 } footer: {
-                    Text("Turn one off and its events stop blocking out time.")
+                    Text("Turn one off and its events stop blocking out time.").sectionFooter()
                 }
 
                 Section {
                     LabeledContent("Streak") {
                         Text(StreakCopy.best(bestStreak))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(ColorRole.inkSecondary.color)
                     }
                     .accessibilityElement(children: .combine)
                 } footer: {
-                    Text(StreakCopy.settingsFooter)
+                    Text(StreakCopy.settingsFooter).sectionFooter()
                 }
 
                 Section {
                     LabeledContent("Blocks are saved to") {
                         Text(calendars.blockeyCalendar()?.title ?? "Not created yet")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(ColorRole.inkSecondary.color)
                     }
                 } footer: {
-                    Text("Blockey writes every block to this calendar, so your plan is visible on your other devices and survives reinstalling the app.")
+                    Text("Blockey writes every block to this calendar, so your plan is visible on your other devices and survives reinstalling the app.").sectionFooter()
                 }
 
                 Section {
@@ -138,17 +140,16 @@ struct SettingsView: View {
                     Button {
                         isImporting = true
                     } label: {
-                        Label("Restore from a backup", systemImage: "square.and.arrow.down")
+                        Label("Replace tasks & templates\u{2026}", systemImage: "square.and.arrow.down")
                     }
                     if let backupMessage {
                         Text(backupMessage)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .typeRole(.supporting)
                     }
                 } header: {
-                    Text("Backup")
+                    Text("Backup").sectionHeader()
                 } footer: {
-                    Text("Your blocks are already safe in Calendar. Tasks and templates live only on this phone. They survive reinstalling Blockey, but not deleting it.")
+                    Text("Your blocks are already safe in Calendar. Tasks and templates live only on this phone. They survive reinstalling Blockey, but not deleting it.").sectionFooter()
                 }
 
                 #if DEBUG
@@ -276,13 +277,14 @@ struct SettingsView: View {
             }
             if let tokenProbeReport {
                 Text(tokenProbeReport)
-                    .font(.caption.monospaced())
+                    .typeRole(.supporting)
+                    .monospaced()
                     .textSelection(.enabled)
             }
         } header: {
-            Text("Developer")
+            Text("Developer").sectionHeader()
         } footer: {
-            Text("Debug builds only. Writes one event to the Blockey calendar to test whether a Thai category survives iCloud sync.")
+            Text("Debug builds only. Writes one event to the Blockey calendar to test whether a Thai category survives iCloud sync.").sectionFooter()
         }
     }
     #endif

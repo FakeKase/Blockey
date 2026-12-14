@@ -71,7 +71,7 @@ struct BlockComposerFields: View {
     }
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: Spacing.sm) {
             titleRow
             suggestionChips
             durationAndCategoryRows
@@ -161,7 +161,7 @@ struct BlockComposerFields: View {
         if ComposerCategoryRow.isCollapsed(unarchivedCount: layout.rows.count,
                                            isAccessibilitySize: typeSize.isAccessibilitySize) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) { durationChips }
+                HStack(spacing: Spacing.xs) { durationChips }
                     .padding(.horizontal, 1)
             }
             collapsedCategoryLine(layout)
@@ -172,7 +172,7 @@ struct BlockComposerFields: View {
             VStack(alignment: .leading, spacing: Spacing.xs) {
                 Text("Length").typeRole(.supporting)
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) { durationChips }
+                    HStack(spacing: Spacing.xs) { durationChips }
                         .padding(.horizontal, 1)
                 }
                 Text("Category").typeRole(.supporting)
@@ -180,7 +180,7 @@ struct BlockComposerFields: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         // One labelled group, so VoiceOver announces "Category" once and each chip
                         // is read as an option inside it.
-                        HStack(spacing: 6) {
+                        HStack(spacing: Spacing.xs) {
                             ForEach(layout.chipOrder, id: \.slug) { category in
                                 categoryChip(category, selected: category.slug == layout.selectedSlug)
                                     .id(category.slug ?? "")
@@ -238,24 +238,26 @@ struct BlockComposerFields: View {
     private func collapsedCategoryLine(_ layout: CategoryChoiceLayout) -> some View {
         let current = catalog.resolve(draft.category)
         let stacked = typeSize.isAccessibilitySize
-        let wrap = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                           : AnyLayout(HStackLayout(spacing: 6))
+        let wrap = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.xs))
+                           : AnyLayout(HStackLayout(spacing: Spacing.xs))
         return wrap {
             Button { isChoosingCategory = true } label: {
-                HStack(spacing: 4) {
-                    CategoryGlyph(style: CategoryStyle(current), size: .caption)
+                HStack(spacing: Spacing.xxs) {
+                    CategoryGlyph(style: CategoryStyle(current), size: .footnote, tinted: false)
                     Text(current.name)
                         .lineLimit(stacked ? 3 : 1)
                         .truncationMode(.tail)
                         .multilineTextAlignment(.leading)
                     Image(systemName: "chevron.up.chevron.down").font(.caption2).accessibilityHidden(true)
                 }
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 18))
-                .frame(minHeight: 44)
+                .typeRole(.label)
+                .foregroundStyle(ColorRole.inkPrimary.color)
+                .padding(.horizontal, Spacing.sm)
+                .padding(.vertical, Spacing.xs)
+                // The current category's own fill, border and glyph, as the picker tile has them.
+                .background(CategoryStyle(current).fill, in: Capsule())
+                .overlay(Capsule().strokeBorder(CategoryStyle(current).border, lineWidth: Stroke.hairline))
+                .frame(minHeight: Spacing.minTap)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -273,12 +275,13 @@ struct BlockComposerFields: View {
         Button { newCategory = CategoryEditorRequest(mode: .add) } label: {
             Label("New", systemImage: "plus")
                 .labelStyle(.titleAndIcon)
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Capsule().strokeBorder(Color.accentColor.opacity(0.45), lineWidth: 1))
-                .frame(minHeight: 44)
+                .typeRole(.label)
+                .foregroundStyle(ColorRole.inkPrimary.color)
+                .padding(.horizontal, Spacing.sm)
+                .padding(.vertical, Spacing.xs)
+                // Outline only, like the suggestion chips: a new category has no colour yet.
+                .background(Capsule().strokeBorder(ColorRole.inkTertiary.color, lineWidth: Stroke.hairline))
+                .frame(minHeight: Spacing.minTap)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -286,27 +289,27 @@ struct BlockComposerFields: View {
         .accessibilityHint("Opens the category editor")
     }
 
-    /// Today's paint (tint at the existing opacities, now from the category's spine) with the
-    /// text kept `.primary` and a check mark on the selected chip, so selection is never colour
+    /// The selected chip takes the category's fill and border (the same pair the picker tile and
+    /// the timeline chip use), with the glyph and `inkPrimary` text; the rest sit on `controlFill`.
+    /// A category tint is never the text colour, and a check mark means selection is never colour
     /// alone. The capsule stays about as tall as before; the tap area grows to 44 pt.
     private func categoryChip(_ category: ResolvedCategory, selected: Bool) -> some View {
         let style = CategoryStyle(category)
-        let tint = style.spine
         return Button {
             if let slug = category.slug { draft.category = slug }
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.xxs) {
                 if selected { Image(systemName: "checkmark").font(.caption2.weight(.bold)).accessibilityHidden(true) }
-                CategoryGlyph(style: style, size: .caption)
+                CategoryGlyph(style: style, size: .footnote, tinted: false)
                 Text(category.name).lineLimit(1).truncationMode(.tail)
             }
-            .font(.footnote.weight(.medium))
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(selected ? tint.opacity(0.2) : Color.primary.opacity(0.05), in: Capsule())
-            .overlay(Capsule().strokeBorder(selected ? tint.opacity(0.6) : .clear, lineWidth: 1))
-            .frame(maxWidth: 180, minHeight: 44)
+            .typeRole(.label)
+            .foregroundStyle(ColorRole.inkPrimary.color)
+            .padding(.horizontal, Spacing.sm)
+            .padding(.vertical, Spacing.xs)
+            .background(selected ? style.fill : ColorRole.controlFill.color, in: Capsule())
+            .overlay(Capsule().strokeBorder(selected ? style.border : .clear, lineWidth: Stroke.hairline))
+            .frame(maxWidth: 180, minHeight: Spacing.minTap)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -331,7 +334,7 @@ struct BlockComposerFields: View {
         Group {
             if !chips.isEmpty || offered != nil {
                 if typeSize.isAccessibilitySize {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: Spacing.xs) {
                         if let offered { lastUsedChip(offered) }
                         ForEach(chips, id: \.self) { suggestionChip($0) }
                     }
@@ -341,7 +344,7 @@ struct BlockComposerFields: View {
                     // Same idiom as the duration row below: chips keep their natural width and
                     // scroll sideways rather than squeezing three titles into one line.
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
+                        HStack(spacing: Spacing.xs) {
                             if let offered { lastUsedChip(offered) }
                             ForEach(chips, id: \.self) { suggestionChip($0) }
                         }
@@ -356,19 +359,20 @@ struct BlockComposerFields: View {
 
     private func suggestionChip(_ suggestion: TitleSuggestion) -> some View {
         Button { apply(suggestion) } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.xxs) {
                 if let slug = suggestion.categorySlug {
-                    CategoryGlyph(style: catalog.style(slug), size: .caption)
+                    CategoryGlyph(style: catalog.style(slug), size: .footnote, tinted: false)
                 }
                 Text(SuggestionChipText.visible(suggestion))
-                    .font(.caption.weight(.medium))
+                    .typeRole(.label)
+                    .foregroundStyle(ColorRole.inkPrimary.color)
                     .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                     .truncationMode(.middle)
                     .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : 200, alignment: .leading)
             }
-            .padding(.horizontal, 10)
-            .frame(minHeight: 44)
-            .background(Capsule().strokeBorder(Color.accentColor.opacity(0.45), lineWidth: 1))
+            .padding(.horizontal, Spacing.sm)
+            .frame(minHeight: Spacing.minTap)
+            .background(Capsule().strokeBorder(ColorRole.inkTertiary.color, lineWidth: Stroke.hairline))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -384,18 +388,19 @@ struct BlockComposerFields: View {
         let text = PlanCopy.sameAsLast(categoryName: name, minutes: choice.minutes)
         let matches = draft.category == choice.categorySlug && draft.minutes == choice.minutes
         return Button { onLastUsedApplied(choice) } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.xxs) {
                 if matches { Image(systemName: "checkmark").font(.caption2.weight(.bold)).accessibilityHidden(true) }
-                CategoryGlyph(style: catalog.style(choice.categorySlug), size: .caption)
+                CategoryGlyph(style: catalog.style(choice.categorySlug), size: .footnote, tinted: false)
                 Text(text)
-                    .font(.caption.weight(.medium))
+                    .typeRole(.label)
+                    .foregroundStyle(ColorRole.inkPrimary.color)
                     .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                     .truncationMode(.middle)
                     .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : 240, alignment: .leading)
             }
-            .padding(.horizontal, 10)
-            .frame(minHeight: 44)
-            .background(Capsule().strokeBorder(Color.accentColor.opacity(0.45), lineWidth: 1))
+            .padding(.horizontal, Spacing.sm)
+            .frame(minHeight: Spacing.minTap)
+            .background(Capsule().strokeBorder(ColorRole.inkTertiary.color, lineWidth: Stroke.hairline))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -411,19 +416,27 @@ struct BlockComposerFields: View {
         onSuggestionApplied(suggestion)
     }
 
-    private func chip(label: String, tint: Color = .accentColor, selected: Bool,
+    /// A length chip. Selected is `controlFill` with an ink ring and a check mark (design-tokens 4.4:
+    /// ring plus check, colour never the only channel); unselected is `controlFill` alone. Text is
+    /// `inkPrimary` either way, so no tint is ever the text colour.
+    private func chip(label: String, selected: Bool,
                       isDisabled: Bool = false, spokenLabel: String? = nil, hint: String? = nil,
                       action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(label)
-                .font(.caption.weight(.medium))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(selected ? tint.opacity(0.2) : Color.primary.opacity(0.05),
-                            in: Capsule())
-                .overlay(Capsule().strokeBorder(selected ? tint.opacity(0.6) : .clear, lineWidth: 1))
-                .foregroundStyle(selected ? tint : Color.primary)
-                .frame(minHeight: lengthChipMinHeight)
+            HStack(spacing: Spacing.xxs) {
+                if selected { Image(systemName: "checkmark").font(.caption2.weight(.bold)).accessibilityHidden(true) }
+                Text(label)
+            }
+                .typeRole(.label)
+                .foregroundStyle(ColorRole.inkPrimary.color)
+                .padding(.horizontal, Spacing.sm)
+                .padding(.vertical, Spacing.xs)
+                .background(ColorRole.controlFill.color, in: Capsule())
+                .overlay(Capsule().strokeBorder(selected ? ColorRole.inkPrimary.color : .clear, lineWidth: Stroke.selection))
+                // Nil, never 0: `.frame(minHeight: 0)` makes the chip's height flexible down to
+                // nothing, and inside a horizontal ScrollView under the inbox's greedy List the
+                // whole Length row collapsed to zero height (the heading showed, the chips did not).
+                .frame(minHeight: lengthChipMinHeight > 0 ? lengthChipMinHeight : nil)
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)

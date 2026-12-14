@@ -22,6 +22,7 @@ struct InboxTray: View {
 
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     @Environment(CalendarService.self) private var calendars
     @Environment(\.categoryCatalog) private var catalog
@@ -62,7 +63,7 @@ struct InboxTray: View {
     @ViewBuilder
     private var bottomArea: some View {
         if banner != nil || !tasks.isEmpty {
-            VStack(spacing: 8) {
+            VStack(spacing: Spacing.xs) {
                 if let banner {
                     PlanBannerView(banner: banner.withoutAction, onUndo: onUndo,
                                    onDismiss: onDismissBanner, onAction: onDismissBanner)
@@ -70,21 +71,28 @@ struct InboxTray: View {
                 if !tasks.isEmpty {
                     Button(action: onFillDay) {
                         Text(placeAllTitle)
-                            .font(.headline)
+                            .typeRole(.screenTitle)
+                            // Wraps instead of truncating at accessibility sizes.
+                            .fixedSize(horizontal: false, vertical: true)
+                            .multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity, minHeight: 28)
+                            // The two-line label was tight inside the style's own 8 pt.
+                            .padding(.vertical, typeSize.isAccessibilitySize ? Spacing.xs : 0)
                     }
                     .buttonStyle(.primary)
+                    // The whole button takes the label's wrapped height. Fixing only the Text let
+                    // the capsule be sized for fewer lines than the label drew at AX3.
+                    .fixedSize(horizontal: false, vertical: true)
                     .disabled(!canFill)
                     if !canFill {
                         Text(fillReason)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .typeRole(.supporting)
                     }
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .padding(.bottom, 8)
+            .padding(.horizontal, Spacing.pageMargin)
+            .padding(.top, Spacing.sm)
+            .padding(.bottom, Spacing.xs)
             .frame(maxWidth: .infinity)
             .background(.bar)
         }
@@ -100,8 +108,8 @@ struct InboxTray: View {
             submitButtonLabel: "Add to inbox",
             isCompact: isCompact
         )
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.horizontal, Spacing.pageMargin)
+        .padding(.vertical, Spacing.sm)
     }
 
     private func loadSuggestionSources() {
@@ -115,31 +123,30 @@ struct InboxTray: View {
         List {
             ForEach(tasks) { task in
                 Button { onArm(task) } label: {
-                    HStack(spacing: 10) {
+                    HStack(spacing: Spacing.sm) {
                         CategoryGlyph(style: catalog.style(task.categoryRaw))
                             .frame(width: 24)
 
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: Spacing.xxs) {
                             Text(task.title)
-                                .font(.body)
-                                .foregroundStyle(.primary)
-                            HStack(spacing: 5) {
+                                .typeRole(.rowTitle)
+                                .foregroundStyle(ColorRole.inkPrimary.color)
+                            HStack(spacing: Spacing.xxs) {
                                 Text(durationLabel(task.estimatedMinutes))
                                 if task.droppedFromTemplate {
                                     Text("\u{00B7}").accessibilityHidden(true)
                                     Image(systemName: "exclamationmark.circle")
-                                        .foregroundStyle(.orange)
+                                        .foregroundStyle(ColorRole.warning.color)
                                         .accessibilityHidden(true)
                                     Text(PlanCopy.inboxNote(templateName: task.droppedFromTemplateName))
                                 }
                             }
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .typeRole(.supporting)
                         }
                         Spacer()
                         Image(systemName: "hand.tap")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
+                            .font(.footnote)
+                            .foregroundStyle(ColorRole.inkTertiary.color)
                             .accessibilityHidden(true)
                     }
                 }
@@ -155,17 +162,16 @@ struct InboxTray: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: Spacing.xs) {
             EmojiIllustration(emoji: "\u{1F4E5}", symbolName: "tray")
             Text("Inbox is empty")
-                .font(.headline)
+                .typeRole(.screenTitle)
             Text("Things that did not fit your day wait here. Type one above to save it for later.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .typeRole(.supporting)
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(32)
+        .padding(Spacing.xl)
     }
 
     private func durationLabel(_ minutes: Int) -> String { SuggestionChipText.duration(minutes) }

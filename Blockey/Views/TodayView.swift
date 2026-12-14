@@ -247,6 +247,9 @@ struct TodayView: View {
                     fillReason: PlanCopy.placeAllReason(isToday: isToday, dayPhrase: dayPhrase)
                 )
                 .presentationDetents([Self.armedDetent, .medium, .large], selection: $inboxDetent)
+                // Opaque: the default sheet material let the timeline bleed through at the medium
+                // detent. `canvas` is the surface the ink pairs were measured against.
+                .presentationBackground(ColorRole.canvas.color)
                 .presentationBackgroundInteraction(.enabled(upThrough: .medium))
             case .templates:
                 TemplatesView()
@@ -281,6 +284,7 @@ struct TodayView: View {
                 onReturnToInbox: { returnToInbox(block) }
             )
             .presentationDetents([.medium])
+            .presentationBackground(ColorRole.canvas.color)
         }
         .sheet(item: $newBlockRequest, onDismiss: showPendingBanner) { request in
             NewBlockSheet(request: request,
@@ -325,6 +329,7 @@ struct TodayView: View {
                 demoOpenPlanSheet()
             }
             if DemoScenario.wantsSettings { sheet = .settings }
+            if DemoScenario.wantsTemplates { sheet = .templates }
             if DemoScenario.wantsArmed {
                 try? await _Concurrency.Task.sleep(for: .milliseconds(800))
                 armedTask = openTasks.first
@@ -372,7 +377,7 @@ struct TodayView: View {
     /// is only the title again.
     private var titleLine: some View {
         Text(isToday ? "Today" : selectedDate.formatted(.dateTime.weekday(.wide)))
-            .font(.headline)
+            .typeRole(.dayTitle)
     }
 
     /// Not a button. Colour is never the only signal: the symbol and the words differ by state.
@@ -385,7 +390,7 @@ struct TodayView: View {
             Image(systemName: isActive ? "flame.fill" : "flame")
                 .foregroundStyle(isActive ? Color.orange : Color.secondary)
         }
-        .font(.caption.weight(.medium))
+        .typeRole(.label)
         .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
         .fixedSize(horizontal: false, vertical: true)
         .contentTransition(.opacity)
@@ -410,7 +415,7 @@ struct TodayView: View {
 
     private var dayHeader: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
+            HStack(spacing: Spacing.sm) {
                 Button { shiftDay(-1) } label: {
                     Image(systemName: "chevron.left")
                         .frame(width: 44, height: 44)
@@ -419,18 +424,17 @@ struct TodayView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Previous day")
 
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 0) {
                     titleLine
                     Text(summaryLine)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .typeRole(.supporting)
                         .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 }
                 Spacer()
 
                 if !isToday {
                     Button("Today") { goToToday() }
-                        .font(.subheadline.weight(.medium))
+                        .typeRole(.control)
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                 }
@@ -442,9 +446,8 @@ struct TodayView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Next day")
             }
-            .padding(.leading, 4)
-            .padding(.trailing, 12)
-            .padding(.vertical, 2)
+            .padding(.horizontal, Spacing.pageMargin)
+            .padding(.vertical, Spacing.xxs)
 
             if !contents.allDay.isEmpty { allDayBanner }
             Divider()
@@ -473,16 +476,16 @@ struct TodayView: View {
     }
 
     private var allDayBanner: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.xs) {
             Image(systemName: "calendar").font(.caption2)
             Text(contents.allDay.map(\.title).joined(separator: " · "))
-                .font(.caption)
+                .typeRole(.supporting)
                 .lineLimit(1)
             Spacer()
         }
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 16)
-        .padding(.bottom, 8)
+        .foregroundStyle(ColorRole.inkSecondary.color)
+        .padding(.horizontal, Spacing.pageMargin)
+        .padding(.bottom, Spacing.xs)
     }
 
     // MARK: Timeline
@@ -516,39 +519,36 @@ struct TodayView: View {
     private var emptyDayCard: some View {
         // Not on a day that has passed: the card sells actions the day no longer accepts.
         if contents.isEmpty && armedTask == nil && !isPastDay {
-            VStack(spacing: 7) {
+            VStack(spacing: Spacing.xs) {
                 EmojiIllustration(emoji: "\u{1F5D3}\u{FE0F}", symbolName: "calendar")
-                    .padding(.bottom, 2)
+                    .padding(.bottom, Spacing.xxs)
                 if let template = templateForToday {
                     Text("Nothing planned yet")
-                        .font(.headline)
+                        .typeRole(.screenTitle)
                     Text("Add your \(template.name) for a ready-made day, then tap any free time to add more.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .typeRole(.supporting)
                         .multilineTextAlignment(.center)
                     Button("See what\u{2019}s in \(template.name)") { sheet = .templates }
                         .buttonStyle(.bordered)
-                        .padding(.top, 2)
+                        .padding(.top, Spacing.xxs)
                 } else {
                     Text("No template for \(weekdayName)s yet")
-                        .font(.headline)
+                        .typeRole(.screenTitle)
                     Text("A template is your usual day. Set one up and every \(weekdayName) takes one tap.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .typeRole(.supporting)
                         .multilineTextAlignment(.center)
                     Text("Or tap any free time to add a block.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .typeRole(.supporting)
                         .multilineTextAlignment(.center)
                     Button("Set up a template") { sheet = .templates }
                         .buttonStyle(.bordered)
-                        .padding(.top, 2)
+                        .padding(.top, Spacing.xxs)
                 }
             }
-            .padding(20)
+            .padding(Spacing.lg)
             .frame(maxWidth: 320)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-            .padding(.horizontal, 28)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Radius.sheet))
+            .padding(.horizontal, Spacing.xl)
         }
     }
 
@@ -572,34 +572,33 @@ struct TodayView: View {
 
     private func armedBar(for task: TaskItem) -> some View {
         let fits = !candidateGaps.isEmpty
-        return HStack(spacing: 10) {
+        return HStack(spacing: Spacing.sm) {
             Image(systemName: fits ? "hand.tap.fill" : "exclamationmark.triangle.fill")
                 .foregroundStyle(fits ? Color.accentColor : .orange)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 0) {
                 Text(fits ? "Tap a slot for “\(task.title)”" : "Nowhere to put “\(task.title)”")
-                    .font(.subheadline.weight(.medium))
+                    .typeRole(.control)
                     .lineLimit(1)
                 Text(fits
                      ? "\(candidateGaps.count) slot\(candidateGaps.count == 1 ? "" : "s") fit \(task.estimatedMinutes) min"
                      : "The longest free stretch is \(Int(longestFreeStretch / 60)) min.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .typeRole(.supporting)
             }
-            Spacer(minLength: 4)
+            Spacer(minLength: Spacing.xxs)
             // A dead end otherwise: the app knows the day is full and would
             // offer nothing but retreat.
             if !fits {
                 Button("Tomorrow") {
                     shiftDay(1)
                 }
-                .font(.subheadline.weight(.medium))
+                .typeRole(.control)
             }
             Button("Cancel") { disarm() }
-                .font(.subheadline.weight(.medium))
+                .typeRole(.control)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .padding(.horizontal, Spacing.md)
+        .padding(.vertical, Spacing.sm)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Radius.card))
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
@@ -700,14 +699,13 @@ struct TodayView: View {
     }
 
     private var starterCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Spacing.sm) {
             Text("We added a sample Workday for Mon\u{2013}Fri.")
-                .font(.subheadline.weight(.semibold))
+                .typeRole(.chipTitle)
                 .accessibilityAddTraits(.isHeader)
             Text("Add it to a day with one tap. Change it any time.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            HStack(spacing: 10) {
+                .typeRole(.supporting)
+            HStack(spacing: Spacing.sm) {
                 Button("Keep") { hasSeenStarterNote = true }
                     .buttonStyle(.bordered)
                     .controlSize(.large)
@@ -724,8 +722,8 @@ struct TodayView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .padding(Spacing.md)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Radius.card))
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
