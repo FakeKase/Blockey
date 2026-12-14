@@ -48,6 +48,7 @@ Done means all of these are true:
 | Done marker (2026-12-14) | A placed block's "done" lives as a marker in its `blockey://` token, next to `t=`. No new store, no reconciliation pass. (Open question 10.) |
 | Busy default (2026-12-14) | Every calendar counts as busy on first run, including subscribed calendars with timed events such as a class timetable. A1 makes the existing per-calendar toggle clearer and adds a "show but don't block time" state. (Open question 6.) |
 | Manual overlaps (2026-12-14) | Drag, resize, detail-sheet length and VoiceOver moves may overlap a fixed event, and the block then shows an overlap marker. One rule for all four inputs; automatic placement still never overlaps. (Open question 9.) |
+| Welcome slides (2026-12-14) | New story E10: 3 to 4 welcome slides for new users, ending at calendar permission. Built after E8 (#18), which it builds on. To make room, A3b (rollover, #26) moves out of sprint 2 to the next sprint. |
 | Cut line (2026-12-14) | Accept the architect's resizing: A1 is L, A3 splits into A3a (mark done and Undo) and A3b (rollover). A3b is cut first. Reflow is out of sprint 2. Carry-over into week 6 is the expected path, TestFlight about 14 Feb. (Open questions 7 and 11.) |
 
 ## 3. Capacity and sizing
@@ -181,6 +182,19 @@ Acceptance
 - Simulator states are produced by seeding only. Never touch the real Calendar.
 
 Build: `frontend-engineer`, with `architect` deciding the write-only access case and where the window clamp lives, and `backend-engineer` for the pure clamp and access mapping with tests. Review: `qa-engineer`. Flag: `architect` before build.
+
+### E10. Welcome slides for new users · M · owner 2.0 h · depends on: E8 (#18), E1
+
+Why: a friend installing from TestFlight lands on Today with no idea what a block, the Workday or the inbox is. Owner decision 2026-12-14: welcome slides, not a guided day or contextual tips.
+
+Acceptance (final copy and screens set by the designer spec, `docs/ui-spec-onboarding.md`)
+- Given a fresh install, when the app first opens, then 3 to 4 swipeable welcome screens show before Today, and the last one leads into the calendar-permission request (the E8 screens own the denied and restricted states).
+- Given an existing user who updates (stored data or settings already present), then the slides never show.
+- Given someone who finishes or skips, then the slides do not show again on relaunch. A way to see them again lives in Settings.
+- Light and dark, Dynamic Type up to accessibility sizes without clipping, VoiceOver reads each page and the page position, Reduce Motion respected. No emoji in the artwork (the simulator cannot render it), no third-party assets.
+- The sample Workday card (`TodayView.swift:700`) and the slides do not repeat each other; the designer decides which says what.
+
+Build: `designer` spec first, then `frontend-engineer`. Review: `qa-engineer`, `designer`. Owner: phone check of the full first run on a fresh install.
 
 ### E7. Sheets and Settings restyle (issue #17) · L · owner 4.0 h · depends on: E1, E2
 
@@ -321,7 +335,7 @@ The A1 design and the A2 ADR are the only work that runs ahead of the decided or
 
 Default if time runs out (check at the end of week 4): the decided order is kept. The tail carries over, A3 first and then A1, into week 6 (18 to 24 Jan), and TestFlight moves later by that amount. Redesign stories are not dropped to protect the gaps.
 
-Option B (protect the gaps by slipping E9, E4, E5) was declined by the owner on 2026-12-14. The redesign stories are not cut; A3b (rollover) is cut first and the tail carries into week 6.
+Option B (protect the gaps by slipping E9, E4, E5) was declined by the owner on 2026-12-14. The redesign stories are not cut; A3b (rollover) was then moved to the next sprint on 2026-12-14 to make room for E10 (welcome slides); the tail carries into week 6.
 
 Implied dates. On the default plan, sprint 2 ends 17 Jan, or 24 Jan with a one-week carry-over. TestFlight readiness (next sprint, section 10) then has about 2 weeks before 31 Jan on 12 build hours, and Beta App Review adds waiting time I cannot size. Friends therefore get a build around 7 Feb at best and about 14 Feb after a carry-over, leaving roughly 7 or 6 weeks of use before the 31 Mar gate (30 weekly users, plus unprompted use or referral). That is about 4 new weekly users a week from the moment friends have the build, which is the number to keep in view.
 
