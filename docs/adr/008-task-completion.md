@@ -1,12 +1,12 @@
 # ADR 008: Task completion, and the rollover design it leaves for A3b
 
-Status: proposed. Not to be marked accepted until the owner has answered the open questions at
-the end and an architect pass has grepped every mechanism named here against the code, as for
-ADR 005. Revised 2026-12-14 after QA review: every QA note is resolved in the Decision sections
-(see "QA review notes" for the map), and the architect grep pass was run the same day on
-`sprint-2` with the working tree as it stood. Every file and symbol named in Context and the
-Decisions was found; drifted line numbers in `TodayView.swift` (badge, planner calls, Clear menu)
-were corrected. Views are under a parallel frontend review, so view line numbers may move again.
+Status: **accepted** 2026-12-14. The owner accepted the recommendation for every open question
+(1 to 10) without change. The architect grepped every mechanism named here against the code on
+`sprint-2` after the QA revision. At acceptance the lead re-read every `file:line` reference
+against e61e450, once E7 had landed: every file and symbol was found, and the two line numbers
+that had moved (`TodayView.swift` Clear menu, `TimelineCanvas.swift` `isDone`) were corrected.
+Line numbers will drift again; re-grep when building. Revised 2026-12-14 after QA review: every QA note is
+resolved in the Decision sections (see "QA review notes" for the map).
 Date: 2026-12-14
 Story: A2 (issue #24). Builds: A3a (#25, mark done and Undo), A3b (#26, rollover, next sprint).
 
@@ -48,7 +48,7 @@ completion, rollover, or reflow." Checked on `sprint-2` (09f9ec6) on 2026-12-14.
 - **`clear` turns every removed block with a `t=` into a new open inbox task**
   (`DayPlanner.swift:654-662`). It has no past-day guard: `stamp` and `replace` refuse a past day
   (`:489`, `:534`, ADR 007 addendum), `clear` does not, and the More menu offers "Clear the day"
-  whenever the day has blocks, past days included (`TodayView.swift:773`).
+  whenever the day has blocks, past days included (`TodayView.swift:774-777`).
 - **The token keeps what it does not own.** `BlockToken.init?(url:)` parses `c` and `t` and keeps
   every other query item, in order, in `unknownQueryItems` (`Calendar/BlockToken.swift:79-89`,
   filter at `:88`). The writer emits `c`, then `t`, then the unknown items (`:95-110`, `:107`). So
@@ -77,7 +77,7 @@ completion, rollover, or reflow." Checked on `sprint-2` (09f9ec6) on 2026-12-14.
 - **Title suggestions read past Blockey events** (ADR 006), keyed on the title, through
   `BlockHistory.sample` (`Calendar/BlockHistory.swift:45-66`; ADR 006 put this mapper in
   `Catalog/`, the code has it in `Calendar/`). Anything that deletes past events erases history.
-- **The chip is ready.** E3 built `BlockChip.isDone` (`Views/TimelineCanvas.swift:542`, used at
+- **The chip is ready.** E3 built `BlockChip.isDone` (`Views/TimelineCanvas.swift:544`, used at
   `:554`, `:571`, `:600-601`) and `ChipMark.done` (`Views/ChipMark.swift:12-18`), per
   `docs/ui-spec-chip-anatomy.md` section 7. The call site does not pass it yet
   (`TimelineCanvas.swift:320`). Wiring it is A3a's one-line view change.
@@ -654,7 +654,7 @@ round-tripping, ADR 002's `notes` trailer carries `d` and `r` the same way it wo
 planner, the Clear and Undo changes, the view wiring and the probe. A3b is M to L, mostly in the
 write order and its failure tests.
 
-## Open questions for the owner
+## Open questions for the owner (all answered 2026-12-14: the recommendation stands for each)
 
 1. **Which past blocks roll over?** Recommended: only blocks that came from a task (they carry
    `t=`). Template and New-block-sheet blocks stay where they are, or a missed "Lunch" lands in the
