@@ -34,6 +34,8 @@ The token table makes `chipTitle` a `.subheadline` (15 pt, line height about 20 
 | `single` | 20 + 8 = 28 | 26 up | **28 up** |
 | `titleOnly` | `.caption2` line 13 + 2 + 2 = 17 | under 26 | **under 28**, never under 20 |
 
+**Measured, E3 (2026-12-14), supersedes the table above.** `UIFont` measures `.subheadline` at 20.9 pt and `.caption2` at 16.1 pt, not the approximate 20 and 13 used above. Each chip is drawn one hairline shorter than the time it earns (so abutting borders do not double), and density is chosen against that drawn height. Built thresholds: `full` at **47** pt and up, `single` at **30** and up, else `titleOnly`. `titleOnly` vertical inset is **1** pt, not 2: the shortest chip draws 19 pt and holds a 16.1 pt line with 0.9 pt to spare. `ChipLineHeightTests` pins the measured heights. In blocks: 15 minutes is `titleOnly`, 30 and longer are `single`, 45 and longer are `full`. Until E4 scales the timeline, `titleOnly` chips are capped at the `large` text size, so 15-minute titles fit at accessibility sizes but do not grow.
+
 At default size that means 25 minutes and shorter are `titleOnly` (26.7 pt), and 28 minutes and longer are `single`. Line heights are the system's approximate values, not measured; E3 should confirm in the simulator at default and `accessibility1`. How the thresholds scale with Dynamic Type belongs to E4 (the plan says `hourHeight` becomes a scaled metric); this spec only fixes the order of the three layouts and what each contains.
 
 ### 1.2 Shared geometry (block and fixed meeting)
@@ -43,7 +45,7 @@ At default size that means 25 minutes and shorter are `titleOnly` (26.7 pt), and
 | Corner radius | 8 | `radius.chip` |
 | Horizontal inset | 8 | spacing scale (was 6) |
 | Vertical inset, `full` and `single` | 4 | spacing scale |
-| Vertical inset, `titleOnly` | **2** | the one stated exception, see 6.1 |
+| Vertical inset, `titleOnly` | **1** (measured in E3; was 2) | the one stated exception, see 6.1 |
 | Gap between spine, glyph slot and text | 4 | spacing scale (was 5 and 6) |
 | Title to time line (`full`) | 0 | the allowed "none" from the token doc |
 | Clip | clip to the rounded rectangle | unchanged |
@@ -300,7 +302,7 @@ and let `BlockChip` take `isDone: Bool` (default `false`) that only changes two 
 - Block: `fill`, `border` (solid), spine 4 pt, all opaque from the category record; text `inkPrimary` and `onFillSecondary`.
 - Fixed meeting: `meetingFill`, dashed `meetingEdge`, no spine, `lock.fill`, text `inkSecondary` including the time line (replaces `.tertiary`).
 - Glyph slot per 1.3 and 1.4; symbol fallback in `inkPrimary` on a chip.
-- `titleOnly` vertical inset 2, `single` threshold 28 (confirm at default and `accessibility1`).
+- `titleOnly` vertical inset 1, `single` threshold 30, `full` 47 (measured in E3, 2026-12-14).
 - Spacing inside the chip on the scale: inset 8, gap 4.
 - `ChipMark` and `isDone` as in 7.3.
 

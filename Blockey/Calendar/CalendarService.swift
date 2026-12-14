@@ -714,6 +714,24 @@ final class CalendarService {
         revision &+= 1
     }
 
+    /// One timed event that starts the evening before `date` and ends mid-morning, so the timeline's
+    /// handling of an event that began before the day can be screenshotted. Simulator only, inside
+    /// the same gate as `seedDemoMeetings`; `clearDemoMeetings` removes it with the rest.
+    func seedDemoOvernightEvent(on date: Date = .now, calendar: Calendar = .current) {
+        guard access.isGranted else { return }
+        let midnight = calendar.startOfDay(for: date)
+        guard let target = store.defaultCalendarForNewEvents ?? store.calendars(for: .event).first(where: { $0.allowsContentModifications && $0.title != Self.calendarTitle })
+        else { return }
+        let event = EKEvent(eventStore: store)
+        event.calendar = target
+        event.title = "Overnight flight"
+        event.startDate = midnight.addingTimeInterval(-2 * 3600)
+        event.endDate = midnight.addingTimeInterval(8 * 3600 + 30 * 60)
+        event.url = Self.demoMarker
+        try? store.save(event, span: .thisEvent, commit: true)
+        revision &+= 1
+    }
+
     /// Writes a few past blocks into the simulator's Blockey calendar so title suggestions have
     /// something to show. Replaces whatever blocks were on those days, so repeat runs do not stack.
     func seedDemoHistory(now: Date = .now, calendar: Calendar = .current) {

@@ -1,6 +1,7 @@
 import Testing
 import Foundation
 import CoreGraphics
+import UIKit
 @testable import Blockey
 
 /// The rule that stops a block drawing outside its own time.
@@ -36,6 +37,17 @@ struct ChipDensityTests {
         #expect(density(minutes: 30) == .single)
     }
 
+    @Test("Thresholds sit where the measured line heights need them")
+    func thresholds() {
+        #expect(density(minutes: 30) == .single)   // 32pt
+        #expect(density(minutes: 25) == .titleOnly)
+        #expect(density(minutes: 45) == .full)     // 48pt
+        #expect(ChipDensity(height: 29.9) == .titleOnly)
+        #expect(ChipDensity(height: 30) == .single)
+        #expect(ChipDensity(height: 46.9) == .single)
+        #expect(ChipDensity(height: 47) == .full)
+    }
+
     @Test("A quarter of an hour has room for the title alone")
     func quarterHourIsTitleOnly() {
         #expect(density(minutes: 15) == .titleOnly)
@@ -54,14 +66,45 @@ struct ChipDensityTests {
 
     @Test("A chip is only allowed a layout its own height can hold")
     func layoutFitsWithinTheSlot() {
-        // Measured minimums for the three layouts, including vertical padding.
-        let required: [ChipDensity: CGFloat] = [.full: 41, .single: 22, .titleOnly: 18]
-        // 20pt is the floor the timeline gives even a very short block.
+        let title = ChipLineHeightTests.lineHeight(.subheadline, .large)
+        let micro = ChipLineHeightTests.lineHeight(.caption2, .large)
+        let required: [ChipDensity: CGFloat] = [
+            .full: title + micro + 2 * ChipDensity.full.verticalInset,
+            .single: title + 2 * ChipDensity.single.verticalInset,
+            .titleOnly: micro + 2 * ChipDensity.titleOnly.verticalInset
+        ]
+        // 20pt is the floor the timeline gives even a very short block, and a chip draws one
+        // hairline (1pt) less than it earns so that abutting borders do not double.
         for height in stride(from: CGFloat(20), through: 300, by: 1) {
             let chosen = ChipDensity(height: height)
-            #expect(required[chosen]! <= height,
-                    "\(chosen) needs \(required[chosen]!)pt but was chosen at \(height)pt")
+            #expect(required[chosen]! <= height - 1,
+                    "\(chosen) needs \(required[chosen]!)pt but draws \(height - 1)pt")
         }
+    }
+}
+
+/// The line heights the density table in the spec assumed ("the system's approximate values").
+@Suite("Chip line heights")
+struct ChipLineHeightTests {
+
+    static func lineHeight(_ style: UIFont.TextStyle, _ category: UIContentSizeCategory) -> CGFloat {
+        UIFont.preferredFont(forTextStyle: style,
+                             compatibleWith: UITraitCollection(preferredContentSizeCategory: category)).lineHeight
+    }
+
+    @Test("The title-only chip holds its title at default size in the 19pt a 15 minute block draws")
+    func titleOnlyAtDefault() {
+        let micro = Self.lineHeight(.caption2, .large)
+        #expect(micro + 2 * ChipDensity.titleOnly.verticalInset <= 19)
+    }
+
+    @Test("At accessibility1 the title-only chip is held at default size, because it would not fit")
+    func titleOnlyIsCappedBecauseAccessibility1DoesNotFit() {
+        // The reason for the cap, pinned: at accessibility1 the line alone is taller than the chip.
+        #expect(Self.lineHeight(.caption2, .accessibilityMedium) > 19)
+        #expect(ChipDensity.titleOnly.maxTypeSize == .large)
+        #expect(ChipDensity.single.maxTypeSize == .accessibility1)
+        #expect(ChipDensity.full.maxTypeSize == .accessibility1)
     }
 }
 

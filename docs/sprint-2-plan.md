@@ -221,6 +221,8 @@ Acceptance
 - Given the gesture map, when the designer delivers it, then it also fixes when the resize grabber shows and its hit area (moved here from E3).
 - Failure cases: a swipe that starts on a block does not change day; a changed length that would overlap a meeting follows the owner's manual-overlap policy (open question 9) and is never clipped silently. Today drag move and resize write with no busy check (`TimelineCanvas.swift:337-388`, `TodayView.swift:502-504`) and so does the detail sheet (`TodayView.swift:277-279`); "fixed events always win" is a rule for automatic placement, so refusing only in this sheet would make the sheet stricter than drag.
 
+- Added from the E3 design review (2026-12-14): the resize grabber never overlaps chip text. Today it sits about 1.5 pt under the trailing time of a `single` chip at default size and strikes through it at accessibility1.
+
 Build: `frontend-engineer`. Spec: `designer` (gesture map first). Review: `qa-engineer` (gesture conflict matrix, DST day, VoiceOver alternative for day change). Flag: `architect` only if duration preset logic needs a `Scheduling/` function; if it does, it goes there with tests first.
 
 ### E4. Timeline accessibility and Dynamic Type (issue #14) · L · owner 4.0 h · depends on: E3
@@ -235,6 +237,8 @@ Acceptance
 - Given the resize handle, when measured, then its hit area is at least 44 x 44 without covering short blocks; blocks shorter than 30 minutes have no resize gesture.
 - Given VoiceOver reading order, when walked, then free slots and blocks read in time order, not all gaps first (the Today-first spec flagged this as unchecked).
 - Given the owner's phone, when a VoiceOver walkthrough of header, a meeting, a block, a free slot, the inbox and the plan sheet is done, then it is recorded as passing, or the failures are filed.
+
+- Added from the E3 design review (2026-12-14): remove the interim `titleOnly` cap at the `large` text size (`ChipDensity.maxTypeSize`), so 15-minute titles, the meeting lock and the glyph scale for accessibility sizes. Make `hourHeight`, `minimumBlockHeight`, the glyph slot and the density thresholds scaled metrics, with thresholds derived from line heights measured at the current size. Gutter hour labels do not truncate ("9 P / M" at accessibility1 today). Evidence: `e3-light-ax1.png` shows the 30-minute and 60-minute chips clipped, with the glyph overlapping the title.
 
 Build: `frontend-engineer`. Spec: `designer`. Review: `qa-engineer` (Dynamic Type matrix to AX5). Owner: CP5 (phone VoiceOver, cannot be delegated).
 

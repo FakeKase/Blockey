@@ -119,6 +119,18 @@ enum DemoScenario {
         ProcessInfo.processInfo.arguments.contains("-blockeyComposerNew")
     }
 
+    /// `-blockeyArm` arms the first open inbox task, so the armed-slot candidates and their
+    /// "Tap to place" label can be screenshotted without a tap.
+    static var wantsArmed: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeyArm")
+    }
+
+    /// `-blockeyOvernight` adds a timed event that began two hours before the day, for the
+    /// timeline's "starts before the day" layout.
+    static var wantsOvernightEvent: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeyOvernight")
+    }
+
     /// `-blockeyHoldBanner` stops the banner timer, so a screenshot can catch it.
     static var holdsBanner: Bool {
         ProcessInfo.processInfo.arguments.contains("-blockeyHoldBanner")
@@ -284,6 +296,7 @@ enum DemoScenario {
         // demo run would stack a second plan on top of the first.
         _ = try? calendars.deleteAllBlocks(on: date)
         calendars.seedDemoMeetings(on: date)
+        if wantsOvernightEvent { calendars.seedDemoOvernightEvent(on: date) }
         calendars.seedDemoHistory(now: date)
         seedDemoStreak(context: context, now: date)
         if wantsUndoExercise { exerciseUndo(calendars: calendars, context: context, on: date) }

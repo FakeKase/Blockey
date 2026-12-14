@@ -27,8 +27,6 @@ struct TimelineCanvas: View {
     let snapMinutes: Int
     let calendar: Calendar
 
-    @Environment(\.categoryCatalog) private var catalog
-
     var onSelectBlock: (Block) -> Void
     var onPlace: (Date) -> Void
     /// A tap on empty timeline, as the time under the finger. The caller decides whether that
@@ -85,9 +83,13 @@ struct TimelineCanvas: View {
         ScrollViewReader { proxy in
             ScrollView {
                 hourGrid
+                    .background(alignment: .topLeading) { zones }
                     .overlay(alignment: .topLeading) { overlays }
                     .padding(.bottom, 150)
             }
+            // Under the scroll content, so the runway below the day is a token surface too
+            // rather than the system background (which is pure black in dark mode, D7).
+            .background(ColorRole.timelineOut.color)
             .onAppear { scrollToNow(proxy, animated: false) }
             .onChange(of: visible) { _, _ in scrollToNow(proxy, animated: true) }
             .sensoryFeedback(.impact(weight: .light), trigger: drag?.id)
@@ -110,19 +112,53 @@ struct TimelineCanvas: View {
             ForEach(hourMarks, id: \.self) { mark in
                 HStack(alignment: .top, spacing: 8) {
                     Text(mark, format: .dateTime.hour())
-                        .font(.caption2)
-                        .monospacedDigit()
-                        .foregroundStyle(.tertiary)
+                        .typeRole(.micro)
+                        .foregroundStyle(ColorRole.inkSecondary.color)
                         .frame(width: gutterWidth - 8, alignment: .trailing)
                         .offset(y: -5)
+                        // The now pill sits in the gutter and would sit on top of this label.
+                        .opacity(isUnderNowPill(mark) ? 0 : 1)
                     Rectangle()
-                        .fill(Color.primary.opacity(0.07))
-                        .frame(height: 1)
+                        .fill(ColorRole.hairline.color)
+                        .frame(height: Stroke.hairline)
                 }
                 .frame(height: hourHeight, alignment: .top)
                 .id(mark)
             }
         }
+    }
+
+    /// Whether the now pill would cover this hour's label. The pill is the more useful of the two
+    /// for the quarter hour either side of an hour, and the rule next to the label stays.
+    private func isUnderNowPill(_ mark: Date) -> Bool {
+        visible.contains(now) && Self.pillCoversLabel(hourY: y(for: mark), nowY: y(for: now))
+    }
+
+    /// The pure rule behind `isUnderNowPill`: within 16pt of the hour (15 minutes at 64pt an hour,
+    /// not the ten the comment above once said). The label hangs 5pt above its rule and is about
+    /// 13pt tall, the pill is 20pt centred on the now-line, so they overlap from 18pt before the
+    /// hour to 15pt after it; 16 is the symmetric value that hides the label whenever they touch.
+    static func pillCoversLabel(hourY: CGFloat, nowY: CGFloat) -> Bool {
+        abs(hourY - nowY) < nowPillHeight / 2 + 6
+    }
+
+    /// The two planning zones, painted under the hour rules so the rules stay visible in both.
+    ///
+    /// In light the window is lifted to white and the outside is the canvas; in dark the window is
+    /// the canvas and the outside is dimmer (design-tokens 4.1). They span the gutter too, so the
+    /// hour labels sit on a token surface. This used to be a 4 percent `Color.primary` shade drawn
+    /// *over* the grid, which is not a surface and is what put meetings in front of blocks.
+    private var zones: some View {
+        ZStack(alignment: .topLeading) {
+            Rectangle().fill(ColorRole.timelineIn.color)
+            ForEach(outsideWindow, id: \.start) { range in
+                Rectangle()
+                    .fill(ColorRole.timelineOut.color)
+                    .frame(height: height(for: range))
+                    .offset(y: y(for: range.start))
+            }
+        }
+        .allowsHitTesting(false)
     }
 
     /// Everything positioned by time rather than by stack order.
@@ -134,24 +170,11 @@ struct TimelineCanvas: View {
                 // First, so it is under everything: the armed slots and the block chips keep
                 // their own gestures, and this layer only sees taps nothing else wanted.
                 tapLayer(size: geo.size)
-                outOfWindowShading(width: contentWidth)
                 gapLayer(width: contentWidth)
                 freeSlotElements(width: contentWidth)
                 scheduleLayer(width: contentWidth)
                 nowIndicator(width: geo.size.width)
             }
-        }
-    }
-
-    /// Dims hours outside the planning window without hiding them — an early
-    /// meeting still has to be visible, just clearly out of bounds.
-    private func outOfWindowShading(width: CGFloat) -> some View {
-        ForEach(outsideWindow, id: \.start) { range in
-            Rectangle()
-                .fill(Color.primary.opacity(0.04))
-                .frame(width: width, height: height(for: range))
-                .offset(x: gutterWidth, y: y(for: range.start))
-                .allowsHitTesting(false)
         }
     }
 
@@ -208,18 +231,32 @@ struct TimelineCanvas: View {
     private func gapLayer(width: CGFloat) -> some View {
         ForEach(candidateGaps, id: \.start) { gap in
             let duration = armedDuration ?? 0
-            RoundedRectangle(cornerRadius: 8)
-                .fill(Color.accentColor.opacity(0.12))
+            // The accent is ink, so the wash is a faint ink tint and the edge is solid ink: the old
+            // accent-at-alpha edge and label were 3.4:1 on the wash. Ink on the wash is 15.0:1 in
+            // light and 10.9:1 in dark (design-tokens section 5, pinned by DesignTokenContrastTests).
+            RoundedRectangle(cornerRadius: Radius.chip)
+                .fill(AccentWash.color)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(Color.accentColor.opacity(0.5),
-                                      style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                    RoundedRectangle(cornerRadius: Radius.chip)
+                        .strokeBorder(ColorRole.accent.color,
+                                      style: StrokeStyle(lineWidth: Stroke.emphasis, dash: [5, 4]))
                 )
                 .overlay(alignment: .top) {
                     Text("Tap to place")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(Color.accentColor)
-                        .padding(.top, 5)
+                        .typeRole(.chipTitleCompact)
+                        .foregroundStyle(ColorRole.inkPrimary.color)
+                        // The slot is a wash, so an hour rule shows through it and would strike
+                        // the words when a slot starts near an hour. The same two layers the slot
+                        // sits on (surface, then wash) make a patch that matches it and hides the rule.
+                        .padding(.horizontal, Spacing.xs)
+                        .background {
+                            ZStack {
+                                ColorRole.timelineIn.color
+                                AccentWash.color
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: Radius.chip))
+                        }
+                        .padding(.top, Spacing.xxs)
                         .opacity(height(for: gap) > 34 ? 1 : 0)
                 }
                 .frame(width: width - 8, height: max(minimumBlockHeight, height(for: gap)))
@@ -263,7 +300,7 @@ struct TimelineCanvas: View {
                 if item.isFixed {
                     let chipHeight = max(minimumBlockHeight, height(for: item.range))
                     FixedEventChip(block: item, availableHeight: chipHeight)
-                        .frame(width: slot.width, height: chipHeight, alignment: .top)
+                        .frame(width: slot.width, height: drawnHeight(chipHeight), alignment: .top)
                         .clipped()
                         .offset(x: gutterWidth + slot.x, y: y(for: item.range.start))
                 } else {
@@ -281,12 +318,12 @@ struct TimelineCanvas: View {
         let chipHeight = max(minimumBlockHeight, height(for: block.range) + growth)
 
         return BlockChip(block: block, availableHeight: chipHeight)
-            .frame(width: slot.width, height: chipHeight, alignment: .top)
+            .frame(width: slot.width, height: drawnHeight(chipHeight), alignment: .top)
             // The invariant: a block never draws outside the time it occupies.
             // Content that cannot fit is cut off rather than allowed to spill
             // over its neighbours.
             .clipped()
-            .overlay(alignment: .bottom) {
+            .overlay(alignment: .bottomTrailing) {
                 if block.isEditable { resizeGrabber(for: block) }
             }
             .shadow(color: .black.opacity(isDragging ? 0.18 : 0),
@@ -301,6 +338,15 @@ struct TimelineCanvas: View {
             .gesture(moveGesture(for: block), isEnabled: block.isEditable)
     }
 
+    /// What a chip draws, one hairline short of the time it earns.
+    ///
+    /// Two chips that meet at a boundary would each draw a 1pt border there and read as a 2pt rule.
+    /// Stopping each chip one hairline early leaves a 1pt seam of grid between them instead, which
+    /// also separates two chips of the same colour. `ChipDensity` is still chosen from the full
+    /// height, so no threshold moves, and the chip's own frame (and so its hit area) is the
+    /// drawn height, which is 1pt under the time it covers.
+    private func drawnHeight(_ earned: CGFloat) -> CGFloat { earned - Stroke.hairline }
+
     private func columnFrame(placed: TimelineLayout.Placed<Block>, width: CGFloat) -> (x: CGFloat, width: CGFloat) {
         let inset: CGFloat = 4
         let usable = width - inset * 2
@@ -308,20 +354,38 @@ struct TimelineCanvas: View {
         return (inset + columnWidth * CGFloat(placed.column), columnWidth - 2)
     }
 
+    static let nowPillHeight: CGFloat = 20
+
+    /// The now-line in `destructive`, with the time in a pill in the gutter. Red is for "this is
+    /// happening" and for errors only; no category and no accent is red, so it cannot be mistaken
+    /// for a block. The pill carries the time without AM or PM: the day is on screen and the hour
+    /// labels beside it say which half it is.
     private func nowIndicator(width: CGFloat) -> some View {
         Group {
             if visible.contains(now) {
                 HStack(spacing: 0) {
+                    Text(NowPillText.string(for: now, calendar: calendar))
+                        .typeRole(.micro)
+                        // Past accessibility1 the pill would outgrow the 52pt gutter.
+                        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .foregroundStyle(ColorRole.onAccent.color)
+                        .padding(.horizontal, Spacing.xxs)
+                        .frame(height: Self.nowPillHeight)
+                        .background(ColorRole.destructive.color, in: Capsule())
+                        .frame(width: gutterWidth - 4, alignment: .trailing)
                     Circle()
-                        .fill(Color.red)
+                        .fill(ColorRole.destructive.color)
                         .frame(width: 7, height: 7)
                     Rectangle()
-                        .fill(Color.red)
-                        .frame(height: 1.5)
+                        .fill(ColorRole.destructive.color)
+                        .frame(height: Stroke.emphasis)
                 }
-                .frame(width: max(0, width - gutterWidth + 8), alignment: .leading)
-                .offset(x: gutterWidth - 4, y: y(for: now) - 3.5)
+                .frame(width: width, height: Self.nowPillHeight, alignment: .leading)
+                .offset(x: 0, y: y(for: now) - Self.nowPillHeight / 2)
                 .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
         }
     }
@@ -363,8 +427,12 @@ struct TimelineCanvas: View {
     /// move gesture underneath it, or dragging the bottom edge would slide the
     /// whole block instead of stretching it.
     private func resizeGrabber(for block: Block) -> some View {
+        // Bottom-right, where Calendar puts it, which also frees the middle of the bottom edge for
+        // the move gesture. Only colour and position changed here: the size, the hit area and
+        // when it shows are E4's and E5's to decide. `onFillSecondary` is the one ink that clears
+        // 3:1 on every category fill (the old spine-at-55-percent did not on its own fill).
         Capsule()
-            .fill(catalog.style(block.categorySlug).spine.opacity(0.55))
+            .fill(ColorRole.onFillSecondary.color)
             .frame(width: 26, height: 3)
             .padding(.bottom, 3)
             .contentShape(Rectangle().inset(by: -10))
@@ -385,6 +453,29 @@ struct TimelineCanvas: View {
                         onMove(block, TimeRange(start: block.range.start, end: end))
                     }
             )
+            // After the gesture and the content shape, so the inset moves the grabber without
+            // widening what it catches.
+            .padding(.trailing, Spacing.xs)
+    }
+}
+
+/// The time in the now pill: "9:50", with no AM or PM and no leading zero.
+///
+/// `.dateTime.hour(.defaultDigits(amPM: .omitted))` renders 21:50 as "09:50" here, which reads as
+/// the morning, so the hour is built by hand. A 24-hour locale keeps its 24-hour hour.
+enum NowPillText {
+    static func string(for date: Date, calendar: Calendar, uses24Hour: Bool? = nil) -> String {
+        let parts = calendar.dateComponents([.hour, .minute], from: date)
+        let hour = parts.hour ?? 0
+        let minute = parts.minute ?? 0
+        let is24 = uses24Hour ?? Self.localeUses24Hour
+        let shown = is24 ? hour : (hour + 11) % 12 + 1
+        return "\(shown):\(minute < 10 ? "0" : "")\(minute)"
+    }
+
+    private static var localeUses24Hour: Bool {
+        let template = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .autoupdatingCurrent) ?? ""
+        return !template.contains("a")
     }
 }
 
@@ -406,13 +497,33 @@ enum ChipDensity {
     /// Only the title fits.
     case titleOnly
 
+    /// Thresholds are for default Dynamic Type; E4 owns scaling them.
+    ///
+    /// They are 47 and 30, not the spec's 44 and 28: the spec assumed line heights of 20 and 13,
+    /// but UIFont measures `.subheadline` at 20.9 and `.caption2` at 16.1 (ChipLineHeightTests), so
+    /// a full chip needs 45 and a single one 29, and each is drawn one hairline short of the height
+    /// it is chosen from (`drawnHeight`). A chip must never be asked to hold more than it was given.
     init(height: CGFloat) {
         switch height {
-        case 44...: self = .full
-        case 26...: self = .single
+        case 47...: self = .full
+        case 30...: self = .single
         default:    self = .titleOnly
         }
     }
+
+    /// The largest Dynamic Type size a chip of this density renders at.
+    ///
+    /// `titleOnly` is held at `large`: its line is 16.1pt at default and 29.6pt at accessibility1,
+    /// and the chip is a 20pt minimum (a 15 minute block). A taller chip would sit on the block
+    /// that follows it, so this density keeps its default size and the title stays whole.
+    /// The others still follow the accessibility1 cap.
+    var maxTypeSize: DynamicTypeSize {
+        self == .titleOnly ? .large : .accessibility1
+    }
+
+    /// Vertical inset. 1pt rather than the spec's 2 for `titleOnly`: the measured line is 16.1pt
+    /// and the shortest chip draws 19 (20 less the hairline), so 2pt either side would clip it.
+    var verticalInset: CGFloat { self == .titleOnly ? 1 : Spacing.xxs }
 }
 
 /// "9:00 – 9:30 PM" — the interval style elides whatever the two ends share,
@@ -425,104 +536,107 @@ private struct BlockChip: View {
     let block: Block
     /// The height the block's duration earns it. The chip must fit inside it.
     var availableHeight: CGFloat
+    /// Reserved for A3a (#25): the chip can already draw a done block, but nothing passes `true`
+    /// yet and no done data exists. Only the mark and the title treatment change, never the
+    /// fill, border or spine (spec 7.1), so a done block cannot drift toward a meeting.
+    var isDone: Bool = false
 
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.categoryCatalog) private var catalog
 
     private var density: ChipDensity { ChipDensity(height: availableHeight) }
 
     var body: some View {
         let style = catalog.style(block.categorySlug)
-        let tint = style.spine
-        HStack(alignment: density == .full ? .top : .center, spacing: 5) {
-            RoundedRectangle(cornerRadius: 2)
-                .fill(tint)
-                .frame(width: 3)
-            CategoryGlyph(style: style,
-                          size: density == .titleOnly ? .caption2 : .caption)
-            body(tint: tint)
+        HStack(alignment: density == .full ? .top : .center, spacing: Spacing.xxs) {
+            RoundedRectangle(cornerRadius: Radius.spine)
+                .fill(style.spine)
+                .frame(width: Stroke.spineWidth)
+            ChipMarkView(mark: .forBlock(style: style, isDone: isDone), density: density)
+            content
         }
-        .padding(.vertical, density == .titleOnly ? 2 : 4)
-        .padding(.horizontal, 6)
+        .padding(.vertical, density.verticalInset)
+        .padding(.horizontal, Spacing.xs)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(tint.opacity(scheme == .dark ? 0.30 : 0.17), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(tint.opacity(scheme == .dark ? 0.7 : 0.45), lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        // Past accessibility1 a footnote outgrows even an hour-long block, and
+        // Opaque, from the category record. The old spine-at-alpha let the hour rules show through
+        // a block and meant the colour depended on what was behind it.
+        .background(style.fill, in: RoundedRectangle(cornerRadius: Radius.chip))
+        .overlay(RoundedRectangle(cornerRadius: Radius.chip)
+            .strokeBorder(style.border, lineWidth: Stroke.hairline))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.chip))
+        // Past accessibility1 a subheadline outgrows even an hour-long block, and
         // a timeline of clipped titles is worse than one of slightly small
         // ones. Capped here only; every other screen scales all the way.
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .dynamicTypeSize(...density.maxTypeSize)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(block.title), \(style.title)")
+        .accessibilityLabel("\(block.title), \(style.title)\(isDone ? ", done" : "")")
         .accessibilityValue(timeRangeText(block.range))
     }
 
     @ViewBuilder
-    private func body(tint: Color) -> some View {
+    private var content: some View {
         switch density {
         case .full:
-            VStack(alignment: .leading, spacing: 1) {
-                title(lineLimit: 2)
+            VStack(alignment: .leading, spacing: 0) {
+                title(role: .chipTitle, lineLimit: 2)
                 time
             }
             Spacer(minLength: 0)
         case .single:
-            title(lineLimit: 1)
-            Spacer(minLength: 4)
+            title(role: .chipTitle, lineLimit: 1)
+            Spacer(minLength: Spacing.xxs)
             time.layoutPriority(1)
         case .titleOnly:
-            title(lineLimit: 1, font: .caption2.weight(.semibold))
+            title(role: .chipTitleCompact, lineLimit: 1)
             Spacer(minLength: 0)
         }
     }
 
-    private func title(lineLimit: Int, font: Font = .footnote.weight(.semibold)) -> some View {
+    private func title(role: TypeRole, lineLimit: Int) -> some View {
         Text(block.title)
-            .font(font)
+            .font(role.font)
             .lineLimit(lineLimit)
+            // Done is three channels (the check, this, and the lower ink), none of them colour
+            // alone. The line takes the title's colour so it does not read as a second ink.
+            .foregroundStyle(isDone ? ColorRole.onFillSecondary.color : ColorRole.inkPrimary.color)
+            .strikethrough(isDone, color: ColorRole.onFillSecondary.color)
     }
 
     private var time: some View {
         Text(timeRangeText(block.range))
-            .font(.caption2)
-            .monospacedDigit()
-            .foregroundStyle(.secondary)
+            .typeRole(.micro)
+            .foregroundStyle(ColorRole.onFillSecondary.color)
     }
 }
 
+/// A commitment from another calendar. Quieter than any block by construction: no hue, no spine,
+/// a dashed edge, a lock, and secondary ink. Each of those survives greyscale and colour-blind
+/// viewing, which fill colour alone does not (spec 1.6).
 private struct FixedEventChip: View {
     let block: Block
     var availableHeight: CGFloat
 
-    @Environment(\.colorScheme) private var scheme
-
     private var density: ChipDensity { ChipDensity(height: availableHeight) }
 
     var body: some View {
-        HStack(alignment: density == .full ? .top : .center, spacing: 6) {
-            RoundedRectangle(cornerRadius: 2)
-                .fill(.secondary.opacity(0.5))
-                .frame(width: 3)
+        HStack(alignment: density == .full ? .top : .center, spacing: Spacing.xxs) {
+            ChipMarkView(mark: .lock, density: density)
             content
         }
-        .padding(.vertical, density == .titleOnly ? 2 : 4)
-        .padding(.horizontal, 6)
+        .padding(.vertical, density.verticalInset)
+        .padding(.horizontal, Spacing.xs)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        // Kept quieter than a block in both schemes. In dark mode a plain
-        // white overlay would make meetings the brightest thing on screen,
-        // inverting the hierarchy: the day you planned should out-read the
-        // day that was booked for you.
-        .background(
-            RoundedRectangle(cornerRadius: 8)
-                .fill(Color.primary.opacity(scheme == .dark ? 0.06 : 0.05))
-        )
+        // Opaque neutral tokens that stay quieter than a block in both schemes. The old
+        // `Color.primary` overlay made a meeting the brightest thing on screen in dark mode,
+        // inverting the hierarchy: the day you planned should out-read the day that was booked
+        // for you.
+        .background(ColorRole.meetingFill.color, in: RoundedRectangle(cornerRadius: Radius.chip))
         .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(Color.primary.opacity(scheme == .dark ? 0.18 : 0.13),
-                              style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            RoundedRectangle(cornerRadius: Radius.chip)
+                .strokeBorder(ColorRole.meetingEdge.color,
+                              style: StrokeStyle(lineWidth: Stroke.hairline, dash: [3, 3]))
         )
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .clipShape(RoundedRectangle(cornerRadius: Radius.chip))
+        .dynamicTypeSize(...density.maxTypeSize)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(block.title), meeting, not movable")
         .accessibilityValue(timeRangeText(block.range))
@@ -532,32 +646,32 @@ private struct FixedEventChip: View {
     private var content: some View {
         switch density {
         case .full:
-            VStack(alignment: .leading, spacing: 1) {
-                title(lineLimit: 2)
+            VStack(alignment: .leading, spacing: 0) {
+                title(role: .chipTitle, lineLimit: 2)
                 time
             }
             Spacer(minLength: 0)
         case .single:
-            title(lineLimit: 1)
-            Spacer(minLength: 4)
+            title(role: .chipTitle, lineLimit: 1)
+            Spacer(minLength: Spacing.xxs)
             time.layoutPriority(1)
         case .titleOnly:
-            title(lineLimit: 1, font: .caption2.weight(.medium))
+            title(role: .chipTitleCompact, lineLimit: 1)
             Spacer(minLength: 0)
         }
     }
 
-    private func title(lineLimit: Int, font: Font = .caption.weight(.medium)) -> some View {
+    private func title(role: TypeRole, lineLimit: Int) -> some View {
         Text(block.title)
-            .font(font)
+            .font(role.font)
             .lineLimit(lineLimit)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(ColorRole.inkSecondary.color)
     }
 
+    // inkSecondary, not .tertiary: inkTertiary never carries a word (3.6:1 on canvas, under the 4.5 text floor).
     private var time: some View {
         Text(timeRangeText(block.range))
-            .font(.caption2)
-            .monospacedDigit()
-            .foregroundStyle(.tertiary)
+            .typeRole(.micro)
+            .foregroundStyle(ColorRole.inkSecondary.color)
     }
 }

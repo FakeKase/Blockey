@@ -325,6 +325,10 @@ struct TodayView: View {
                 demoOpenPlanSheet()
             }
             if DemoScenario.wantsSettings { sheet = .settings }
+            if DemoScenario.wantsArmed {
+                try? await _Concurrency.Task.sleep(for: .milliseconds(800))
+                armedTask = openTasks.first
+            }
             if let title = DemoScenario.openBlockTitle {
                 try? await _Concurrency.Task.sleep(for: .milliseconds(800))
                 selectedBlock = contents.blocks.first { $0.title == title }
