@@ -7,6 +7,14 @@ import Foundation
 // MARK: Banners
 
 extension PlanBanner {
+    /// The banner for a planner's `PlanMessage`. Every site that turns a message into a banner
+    /// goes through this, so `isAdvisory` cannot be dropped on the way and make a timed line
+    /// sticky by accident (ADR 009 decision 3).
+    init(_ message: PlanMessage, undo: UndoRecord? = nil, action: Action? = nil, afterUndo: Bool = false) {
+        self.init(text: message.text, isWarning: message.isWarning, undo: undo, action: action,
+                  afterUndo: afterUndo, isAdvisory: message.isAdvisory)
+    }
+
     /// The warning for a tap on the timeline that opened nothing. Advisory, so it can never
     /// replace a banner that still offers Undo.
     static func tapHint(_ text: String) -> PlanBanner {

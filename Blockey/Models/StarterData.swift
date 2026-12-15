@@ -8,8 +8,8 @@ import SwiftData
 /// weekdays, mean the first morning pass works before anything is configured.
 enum StarterData {
 
-    static func seedIfNeeded(context: ModelContext) {
-        let defaults = UserDefaults.standard
+    /// `defaults` is a parameter so a test can use a throwaway suite and an in-memory context.
+    static func seedIfNeeded(context: ModelContext, defaults: UserDefaults = .standard) {
         guard !defaults.bool(forKey: SettingsKey.hasSeededTemplates) else { return }
         defaults.set(true, forKey: SettingsKey.hasSeededTemplates)
 

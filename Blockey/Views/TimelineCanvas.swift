@@ -13,6 +13,9 @@ import SwiftUI
 /// of the day instead of to now. The hour rows carry the scroll anchors.
 struct TimelineCanvas: View {
 
+    /// Scrolls with the day, above the first hour. Nil for none. Used for the state notices at
+    /// accessibility sizes, where pinning them in the header would cost a third of the screen.
+    var header: AnyView?
     let visible: TimeRange
     let window: TimeRange
     let blocks: [Block]
@@ -82,10 +85,19 @@ struct TimelineCanvas: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                hourGrid
-                    .background(alignment: .topLeading) { zones }
-                    .overlay(alignment: .topLeading) { overlays }
-                    .padding(.bottom, 150)
+                VStack(spacing: 0) {
+                    if let header {
+                        header
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(ColorRole.canvas.color)
+                    }
+                    // The zones and overlays hang off the grid, not the stack, so the header
+                    // does not shift their geometry.
+                    hourGrid
+                        .background(alignment: .topLeading) { zones }
+                        .overlay(alignment: .topLeading) { overlays }
+                }
+                .padding(.bottom, 150)
             }
             // Under the scroll content, so the runway below the day is a token surface too
             // rather than the system background (which is pure black in dark mode, D7).

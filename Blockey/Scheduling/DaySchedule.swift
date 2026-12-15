@@ -109,10 +109,45 @@ enum DaySchedule {
            let exact = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: midnight) {
             return exact
         }
-        // A minute-of-day at or past 24:00 has no wall-clock equivalent that
-        // day; fall back to elapsed time from midnight.
+        // A minute-of-day at or past 24:00 has no wall-clock equivalent that day. Count whole
+        // days with the calendar, so 24:00 is the next midnight even on a 23 or 25 hour day
+        // (elapsed time from midnight would land an hour off). The remainder is wall-clock.
+        let extraDays = minuteOfDay / 1440
+        let rest = minuteOfDay % 1440
+        if minuteOfDay >= 1440,
+           let later = calendar.date(byAdding: .day, value: extraDays, to: midnight),
+           let exact = calendar.date(bySettingHour: rest / 60, minute: rest % 60, second: 0, of: later) {
+            return exact
+        }
         return midnight.addingTimeInterval(TimeInterval(minuteOfDay * 60))
     }
+
+    /// Why a planning window cannot be used.
+    enum WindowProblem: Equatable, Sendable {
+        /// The end is at or before the start (an overnight window such as 22:00 to 02:00 lands
+        /// here: windows that cross midnight are unsupported).
+        case endNotAfterStart
+        /// A minute outside 0...1440.
+        case outOfRange
+    }
+
+    /// Nil when 0 <= start < end <= 1440. The one rule for a valid planning window, shared by
+    /// Settings, Today and Backup restore.
+    ///
+    /// It reports validity rather than a corrected window, so Today can say what is wrong.
+    /// `window(for:)` is unchanged: an inverted pair still becomes an empty range through the
+    /// `TimeRange` clamp, so every planning path refuses safely. Range is checked first, so a
+    /// pair that is both out of range and inverted reports `.outOfRange`.
+    static func windowProblem(startMinute: Int, endMinute: Int) -> WindowProblem? {
+        guard (0...1440).contains(startMinute), (0...1440).contains(endMinute) else { return .outOfRange }
+        return startMinute < endMinute ? nil : .endNotAfterStart
+    }
+
+    /// The stored "Day ends" as the planner should read it. Before E8 the picker stored 12:00 AM as
+    /// 0, which reads as an end before the start and empties the window. A stored 0 can only have
+    /// meant midnight (no window ends at the very start of the day), so it is read as 1440. The
+    /// stored value is not rewritten; every reader goes through this.
+    static func effectiveEndMinute(stored: Int) -> Int { stored == 0 ? 1440 : stored }
 
     /// The planning window for `date`, expressed as minutes from midnight.
     static func window(for date: Date,

@@ -102,6 +102,9 @@ extension TaskSnapshot {
 struct PlanMessage: Equatable {
     let text: String
     var isWarning = false
+    /// A warning that reports no loss and asks for nothing, so it keeps a timer instead of
+    /// staying until dismissed (ADR 009 decision 3). Meaningless without `isWarning`.
+    var isAdvisory = false
 }
 
 /// What clearing a day actually did.
@@ -179,7 +182,7 @@ struct StampResult: Equatable {
     /// the user has to do about it, and the day (which they have just been looking at) is left
     /// out so the warning stays short.
     func message(day: String) -> PlanMessage {
-        if dayHasPassed { return PlanMessage(text: PlanCopy.planDayHasPassed, isWarning: true) }
+        if dayHasPassed { return PlanMessage(text: PlanCopy.planDayHasPassed, isWarning: true, isAdvisory: true) }
         let count = created.count
         let lost = cleared?.lost ?? 0
         let blocks = count == 0 ? "No blocks added" : "Added \(count) block\(count == 1 ? "" : "s")"
@@ -198,7 +201,7 @@ struct StampResult: Equatable {
         }
         if !failures.isEmpty {
             let n = failures.count
-            sentences.append("\(n) couldn\u{2019}t be saved to your calendar and \(n == 1 ? "is" : "are") in your inbox.")
+            sentences.append("\(n) could not be saved and \(n == 1 ? "is" : "are") back in your inbox.")
         }
         // Carried in from the clear, which the stamp banner would otherwise overwrite.
         if lost > 0 {
@@ -266,7 +269,8 @@ struct FillResult: Equatable {
         return PlanMessage(text: placed == 0
                            ? "Nothing fits in the time you have left"
                            : "Placed \(placed) task\(placed == 1 ? "" : "s")",
-                           isWarning: placed == 0)
+                           isWarning: placed == 0,
+                           isAdvisory: placed == 0)
     }
 }
 

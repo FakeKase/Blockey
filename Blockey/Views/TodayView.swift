@@ -29,6 +29,8 @@ struct TodayView: View {
 
     @State private var selectedDate = Date()
     @State private var contents = DayContents()
+    /// Whether there is any calendar to plan around; read in `reload()`, not per frame.
+    @State private var availability: CalendarAvailability = .ready
     @State private var armedTask: TaskItem?
     @State private var selectedBlock: Block?
     @State private var sheet: Sheet?
@@ -76,7 +78,7 @@ struct TodayView: View {
     private var window: TimeRange {
         DaySchedule.window(for: selectedDate,
                            startMinute: dayStartMinute,
-                           endMinute: dayEndMinute,
+                           endMinute: effectiveDayEnd,
                            calendar: calendar)
     }
 
@@ -175,6 +177,21 @@ struct TodayView: View {
     }
 
     private var isToday: Bool { calendar.isDateInToday(selectedDate) }
+
+    /// Shown while `CalendarService.setupProblem` is set, so every path that hit it is caught,
+    /// including the three that swallow the error. Either button, or a swipe away, clears it.
+    private var setupAlertBinding: Binding<Bool> {
+        Binding(get: { calendars.setupProblem != nil },
+                set: { if !$0 { calendars.acknowledgeSetupProblem() } })
+    }
+
+    /// Why the planning window cannot be used, nil when it can (ADR 009 decision 2).
+    private var windowProblem: DaySchedule.WindowProblem? {
+        DaySchedule.windowProblem(startMinute: dayStartMinute, endMinute: effectiveDayEnd)
+    }
+
+    /// The stored end, with a pre-E8 "12:00 AM" (stored as 0) read as midnight (1440).
+    private var effectiveDayEnd: Int { DaySchedule.effectiveEndMinute(stored: dayEndMinute) }
 
     private var weekdayName: String {
         selectedDate.formatted(.dateTime.weekday(.wide))
@@ -315,8 +332,9 @@ struct TodayView: View {
             Text(clearWarning)
         }
         .task {
-            StarterData.seedIfNeeded(context: context)
+            // Starter templates are seeded in BlockeyApp.init, before the first frame (ADR 009).
             #if DEBUG && targetEnvironment(simulator)
+            DemoScenario.syncInvertedWindow()
             if let pinned = DemoScenario.overrideNow { now = pinned }
             if DemoScenario.isRequested {
                 DemoScenario.apply(calendars: calendars, context: context, on: selectedDate)
@@ -329,6 +347,7 @@ struct TodayView: View {
             reload()
             scheduleSigningReminder()
             #if DEBUG && targetEnvironment(simulator)
+            if DemoScenario.forcesSetupProblem { calendars.demoRaiseSetupProblem() }
             if DemoScenario.shouldStamp {
                 try? await _Concurrency.Task.sleep(for: .milliseconds(600))
                 demoStamp()
@@ -356,6 +375,18 @@ struct TodayView: View {
                 try? await _Concurrency.Task.sleep(for: .milliseconds(800))
                 openNewBlockFromBar()
             }
+            if DemoScenario.wantsStickyBanner {
+                // A failure that offers Undo, shown without having to make one happen.
+                let record = UndoRecord(inputs: planInputs, created: [], insertedTaskIDs: [UUID()])
+                withAnimation {
+                    banner = PlanBanner(text: "Added 2 blocks. 1 could not be saved and is back in your inbox.",
+                                        isWarning: true, undo: record)
+                }
+                if DemoScenario.dismissesStickyBanner {
+                    try? await _Concurrency.Task.sleep(for: .seconds(3))
+                    dismissBanner()
+                }
+            }
             #endif
         }
         // Once per banner id. Announcing from the banner view would repeat it whenever the
@@ -365,11 +396,25 @@ struct TodayView: View {
         }
         .task(id: BannerTimerKey(id: banner?.id, isPaused: isBannerTimerPaused)) {
             guard let current = banner, !isBannerTimerPaused else { return }
-            try? await _Concurrency.Task.sleep(for: .seconds(current.lifetime))
+            guard let lifetime = current.lifetime else { return }   // sticky: stays until dismissed
+            try? await _Concurrency.Task.sleep(for: .seconds(lifetime))
             guard !_Concurrency.Task.isCancelled else { return }
             withAnimation { if banner?.id == current.id { banner = nil } }
         }
         .onChange(of: selectedDate) { _, _ in reload() }
+        // Hiding or showing a calendar in Settings changes both the day and `availability`.
+        .onChange(of: hiddenCalendarsRaw) { _, _ in reload() }
+        .alert(PermissionCopy.noCalendarAlertTitle, isPresented: setupAlertBinding) {
+            // Lands on Blockey's own page in Settings, not on calendar accounts. The owner's
+            // acceptance asks for this button; whether it helps is device check D2 (ADR 009).
+            Button(PermissionCopy.openSettings) {
+                calendars.acknowledgeSetupProblem()
+                SystemSettings.open()
+            }
+            Button(PermissionCopy.alertDismiss, role: .cancel) { calendars.acknowledgeSetupProblem() }
+        } message: {
+            Text(PermissionCopy.noCalendarAlertMessage)
+        }
         .onChange(of: calendars.revision) { _, _ in reload() }
         .onReceive(clock) { tick in
             #if DEBUG && targetEnvironment(simulator)
@@ -429,6 +474,9 @@ struct TodayView: View {
         VStack(spacing: 0) {
             if typeSize.isAccessibilitySize { accessibilityHeaderRows } else { defaultHeaderRow }
             if !contents.allDay.isEmpty { allDayBanner }
+            // At accessibility sizes the notice scrolls with the timeline instead (`stateNotices`
+            // is passed to the canvas): pinned, it would cost a third of the screen.
+            if !typeSize.isAccessibilitySize { stateNotices }
             // The token, not the system Divider, so the rule matches every other edge.
             Rectangle()
                 .fill(ColorRole.hairline.color)
@@ -508,6 +556,21 @@ struct TodayView: View {
         .padding(.vertical, Spacing.xxs)
     }
 
+    /// Why the day looks the way it does: an unusable window, or no calendar to plan around. A
+    /// condition, not the result of an action, so these are persistent rows and not a banner. The
+    /// window comes first: it explains why nothing can be planned.
+    @ViewBuilder
+    private var stateNotices: some View {
+        if windowProblem != nil {
+            // A button, because the fix is one tap away: it opens Blockey's own Settings sheet.
+            stateNotice(PermissionCopy.invalidWindow, symbol: "exclamationmark.triangle.fill",
+                        tint: .warning, action: { sheet = .settings })
+        }
+        if let text = PermissionCopy.availabilityMessage(for: availability) {
+            stateNotice(text, symbol: "info.circle", tint: .inkSecondary)
+        }
+    }
+
     private var summaryLine: String {
         let free = openGaps.reduce(0) { $0 + $1.duration }
         let hours = free / 3600
@@ -515,6 +578,11 @@ struct TodayView: View {
             ? String(format: "%.0fh free", hours.rounded())
             : "\(Int(free / 60)) min free"
 
+        // An unusable window has no free time to report and nothing to fill; the notice says why.
+        if windowProblem != nil {
+            let count = contents.blocks.count
+            return count == 0 ? "Nothing blocked" : "\(count) block\(count == 1 ? "" : "s")"
+        }
         // A day that has passed has no plannable time, so "0 min free" would be noise, and
         // "add your Workday" advice would point at something the day no longer accepts.
         if contents.blocks.isEmpty, !contents.fixed.isEmpty, let template = templateForToday, !isPastDay {
@@ -526,6 +594,40 @@ struct TodayView: View {
         let count = contents.blocks.count
         let blocksText = "\(count) block\(count == 1 ? "" : "s")"
         return isPastDay ? blocksText : "\(blocksText) · \(freeText)"
+    }
+
+    /// A persistent explanation of why the day looks the way it does (no calendars, all hidden,
+    /// an unusable window). Symbol and words together: colour is never the only signal.
+    private func stateNotice(_ text: String, symbol: String, tint: ColorRole,
+                             action: (() -> Void)? = nil) -> some View {
+        let row = HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
+            Image(systemName: symbol)
+                .font(.footnote)
+                .foregroundStyle(tint.color)
+                .accessibilityHidden(true)
+            Text(text)
+                .typeRole(.supporting)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if action != nil {
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(ColorRole.inkTertiary.color)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, Spacing.pageMargin)
+        .padding(.bottom, Spacing.xs)
+        return Group {
+            if let action {
+                Button(action: action) { row.frame(minHeight: Spacing.minTap).contentShape(Rectangle()) }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens Blockey\u{2019}s Settings")
+            } else {
+                row.accessibilityElement(children: .combine)
+            }
+        }
     }
 
     private var allDayBanner: some View {
@@ -545,6 +647,8 @@ struct TodayView: View {
 
     private var timeline: some View {
         TimelineCanvas(
+            // At accessibility sizes the notices scroll away with the day instead of being pinned.
+            header: typeSize.isAccessibilitySize ? AnyView(stateNotices.padding(.top, Spacing.xs)) : nil,
             visible: visibleRange,
             window: window,
             blocks: contents.blocks,
@@ -704,7 +808,8 @@ struct TodayView: View {
             ? AnyLayout(VStackLayout(spacing: Spacing.xs))
             : AnyLayout(HStackLayout(spacing: Spacing.xs))
         VStack(spacing: Spacing.xs) {
-            if slot == nil { noFreeTimeLine }
+            // With an unusable window there is no "free time" to run out of; the notice explains.
+            if slot == nil && windowProblem == nil { noFreeTimeLine }
             layout {
                 Button {
                     openNewBlockFromBar()
@@ -717,6 +822,8 @@ struct TodayView: View {
                 }
                 .buttonStyle(.primary)
                 .disabled(slot == nil)
+                .accessibilityHint(windowProblem != nil
+                                   ? "Check the planning window in Blockey\u{2019}s Settings" : "")
 
                 Button {
                     addTemplate()
@@ -916,6 +1023,7 @@ struct TodayView: View {
     private func reload() {
         seedStreakIfNeeded()
         contents = calendars.contents(for: selectedDate, ignoring: hiddenCalendarIDs, calendar: calendar)
+        availability = calendars.availability(ignoring: hiddenCalendarIDs)
         refreshStreak()
     }
 
@@ -942,8 +1050,8 @@ struct TodayView: View {
         }
     }
 
-    private func show(_ text: String, warning: Bool = false) {
-        withAnimation { banner = PlanBanner(text: text, isWarning: warning) }
+    private func show(_ text: String, warning: Bool = false, advisory: Bool = false) {
+        withAnimation { banner = PlanBanner(text: text, isWarning: warning, isAdvisory: advisory) }
     }
 
     private func dismissBanner() {
@@ -1008,7 +1116,7 @@ struct TodayView: View {
             reload()
             let message = outcome.message
             withAnimation {
-                banner = PlanBanner(text: message.text, isWarning: message.isWarning, afterUndo: true)
+                banner = PlanBanner(message, afterUndo: true)
             }
         } catch {
             withAnimation {
@@ -1020,10 +1128,7 @@ struct TodayView: View {
 
     private func stampBanner(_ result: StampResult) -> PlanBanner {
         let message = result.message(day: dayPhrase)
-        return PlanBanner(text: message.text,
-                          isWarning: message.isWarning,
-                          undo: result.undo,
-                          action: result.toInbox > 0 ? .openInbox : nil)
+        return PlanBanner(message, undo: result.undo, action: result.toInbox > 0 ? .openInbox : nil)
     }
 
     // MARK: New block
@@ -1080,8 +1185,7 @@ struct TodayView: View {
         let result = planner.fillDay(inputs: planInputs, openTasks: openTasks)
         reload()
         withAnimation {
-            banner = PlanBanner(text: result.message.text, isWarning: result.message.isWarning,
-                                undo: result.undo)
+            banner = PlanBanner(result.message, undo: result.undo)
         }
     }
 
@@ -1108,7 +1212,7 @@ struct TodayView: View {
     }
 
     private func showPlan(_ message: PlanMessage) {
-        show(message.text, warning: message.isWarning)
+        show(message.text, warning: message.isWarning, advisory: message.isAdvisory)
     }
 
     /// Asks the calendar to remind the user to re-sign before this build stops

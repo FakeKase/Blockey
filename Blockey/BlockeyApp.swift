@@ -5,21 +5,69 @@ import SwiftData
 struct BlockeyApp: App {
     @State private var calendarService = CalendarService()
 
+    /// Built here, not by the `.modelContainer(for:)` modifier, so the starter templates exist
+    /// before the first frame (ADR 009 decision 4). Nil only when the store cannot be opened.
+    private let container: ModelContainer?
+
+    init() {
+        // The default configuration and exactly these six types, as the modifier used. Do NOT pass
+        // a `ModelConfiguration` (a name, URL or group): that points at a new, empty store, and
+        // every existing user would appear to lose their tasks and templates.
+        do {
+            let made = try ModelContainer(for:
+                TaskItem.self,
+                DayTemplate.self,
+                TemplateRow.self,
+                TemplateAssignment.self,
+                ActivityDay.self,
+                CategoryDefinition.self)
+            StarterData.seedIfNeeded(context: made.mainContext)
+            try? made.mainContext.save()
+            container = made
+        } catch {
+            container = nil
+        }
+    }
+
     var body: some Scene {
         WindowGroup {
-            CategoryCatalogProvider {
-                RootView()
-                    .environment(calendarService)
+            if let container {
+                CategoryCatalogProvider {
+                    RootView()
+                        .environment(calendarService)
+                }
+                .modelContainer(container)
+            } else {
+                StoreUnavailableView()
             }
         }
-        .modelContainer(for: [
-            TaskItem.self,
-            DayTemplate.self,
-            TemplateRow.self,
-            TemplateAssignment.self,
-            ActivityDay.self,
-            CategoryDefinition.self
-        ])
+    }
+}
+
+/// Shown instead of the app when the saved-data store cannot be opened. Nothing is deleted:
+/// a later launch (or an OS update) may open it again.
+private struct StoreUnavailableView: View {
+    var body: some View {
+        ScrollView {
+            VStack(spacing: Spacing.md) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.system(.largeTitle, weight: .light))
+                    .foregroundStyle(ColorRole.warning.color)
+                    .accessibilityHidden(true)
+                Text("Blockey could not open your saved tasks")
+                    .typeRole(.stateTitle)
+                    .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
+                Text("Your calendar events are safe, so blocks already on your calendar are not affected. Close Blockey and open it again. If this keeps happening, restart your iPhone.")
+                    .typeRole(.rowTitle)
+                    .foregroundStyle(ColorRole.inkSecondary.color)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(Spacing.xl)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .background(ColorRole.canvas.color)
     }
 }
 

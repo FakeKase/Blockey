@@ -46,11 +46,23 @@ struct SettingsView: View {
             Form {
                 Section {
                     DatePicker("Day starts", selection: binding(for: $dayStartMinute), displayedComponents: .hourAndMinute)
-                    DatePicker("Day ends", selection: binding(for: $dayEndMinute), displayedComponents: .hourAndMinute)
+                    DatePicker("Day ends", selection: binding(for: $dayEndMinute, isEnd: true), displayedComponents: .hourAndMinute)
                 } header: {
                     Text("Planning window").sectionHeader()
                 } footer: {
-                    Text("Blockey only looks for free time inside these hours. Meetings outside them still show, dimmed.").sectionFooter()
+                    VStack(alignment: .leading, spacing: Spacing.xs) {
+                        Text("Blockey only looks for free time inside these hours. Meetings outside them still show, dimmed.").sectionFooter()
+                        if DaySchedule.windowProblem(startMinute: dayStartMinute, endMinute: DaySchedule.effectiveEndMinute(stored: dayEndMinute)) != nil {
+                            Label {
+                                Text(SettingsWindow.warning).sectionFooter()
+                            } icon: {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(ColorRole.warning.color)
+                                    .accessibilityHidden(true)
+                            }
+                            .accessibilityLabel("Warning. " + SettingsWindow.warning)
+                        }
+                    }
                 }
 
                 Section {
@@ -289,13 +301,21 @@ struct SettingsView: View {
     }
     #endif
 
-    /// Minutes-past-midnight stored as an `Int`, edited as a time of day.
-    private func binding(for storage: Binding<Int>) -> Binding<Date> {
-        Binding {
-            Calendar.current.startOfDay(for: .now).addingTimeInterval(TimeInterval(storage.wrappedValue * 60))
+    /// Minutes-past-midnight stored as an `Int`, edited as a time of day. `isEnd` maps midnight
+    /// to 1440 (and back for display), so "Day ends 00:00" means the end of the day.
+    private func binding(for storage: Binding<Int>, isEnd: Bool = false) -> Binding<Date> {
+        let calendar = Calendar.current
+        return Binding {
+            let minute = isEnd ? SettingsWindow.displayedMinute(forStoredEnd: storage.wrappedValue)
+                               : storage.wrappedValue
+            let midnight = calendar.startOfDay(for: .now)
+            return calendar.date(bySettingHour: minute / 60, minute: minute % 60, second: 0, of: midnight)
+                ?? midnight.addingTimeInterval(TimeInterval(minute * 60))
         } set: { newValue in
-            let parts = Calendar.current.dateComponents([.hour, .minute], from: newValue)
-            storage.wrappedValue = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+            let parts = calendar.dateComponents([.hour, .minute], from: newValue)
+            let hour = parts.hour ?? 0, minute = parts.minute ?? 0
+            storage.wrappedValue = isEnd ? SettingsWindow.storedEndMinute(hour: hour, minute: minute)
+                                         : hour * 60 + minute
         }
     }
 

@@ -13,7 +13,10 @@ import Observation
 final class CalendarService {
 
     enum Access: Equatable {
-        case undetermined, granted, denied, restricted
+        /// `writeOnly` is Add Only access: Blockey could create events but not read any, its own
+        /// included, so it is a blocked state with its own wording (ADR 009 decision 1). Only
+        /// `granted` passes `isGranted`, so every existing read and write guard refuses it.
+        case undetermined, granted, denied, restricted, writeOnly
 
         var isGranted: Bool { self == .granted }
     }
@@ -27,7 +30,7 @@ final class CalendarService {
         var errorDescription: String? {
             switch self {
             case .noCalendarAvailable:
-                return "Blockey could not create its calendar. Check that at least one calendar account is enabled in Settings."
+                return "Blockey needs a calendar account to save your blocks. Turn on iCloud or another calendar account in the iPhone\u{2019}s Settings app, then reopen Blockey."
             case .eventNotFound:
                 return "That block no longer exists. It may have been deleted in Calendar."
             case .notPermitted:
@@ -42,7 +45,15 @@ final class CalendarService {
     /// Calendar.app, which is the point: blocks are real events they can see.
     static let calendarTitle = "Blockey"
 
+    /// A setup failure the user can only fix outside Blockey. Set by `ensureBlockeyCalendar()`
+    /// immediately before it throws, so one alert catches every path, including the three that
+    /// swallow the error (ADR 009 decision 4).
+    enum SetupProblem: Equatable {
+        case noCalendarAvailable
+    }
+
     private(set) var access: Access = .undetermined
+    private(set) var setupProblem: SetupProblem?
     private(set) var lastError: String?
 
     /// Incremented whenever the calendar database changes, from any source —
@@ -75,12 +86,21 @@ final class CalendarService {
     // MARK: - Access
 
     func refreshAccessStatus() {
-        switch EKEventStore.authorizationStatus(for: .event) {
-        case .fullAccess:   access = .granted
-        case .denied:       access = .denied
-        case .restricted:   access = .restricted
-        case .writeOnly:    access = .denied   // Blockey must read meetings to plan around them.
-        default:            access = .undetermined
+        let previous = access
+        var next = Access.from(EKEventStore.authorizationStatus(for: .event))
+        #if DEBUG && targetEnvironment(simulator)
+        // Inside this function on purpose: RootView calls it on every scenePhase == .active, so an
+        // override applied once at launch would be overwritten on the first foreground.
+        if let forced = DemoScenario.forcedAccess { next = forced }
+        #endif
+        access = next
+        // Hedge for the upgrade path (ADR 009 decision 1.6): a store that cached the virtual
+        // write-only calendar, or the empty denied view, must re-read once access is full. No
+        // pending changes exist at that moment, so a reset loses nothing. Whether it is needed
+        // is device check D3.
+        if next == .granted, previous == .writeOnly || previous == .denied {
+            store.reset()
+            revision &+= 1
         }
     }
 
@@ -99,7 +119,10 @@ final class CalendarService {
     /// The calendar Blockey owns, creating it on first use.
     @discardableResult
     func ensureBlockeyCalendar() throws -> EKCalendar {
-        if let existing = blockeyCalendar() { return existing }
+        if let existing = blockeyCalendar() {
+            setupProblem = nil
+            return existing
+        }
 
         // Try each candidate rather than trusting the first: an iCloud account
         // can exist with Calendars switched off, and saving to it fails. Giving
@@ -113,9 +136,11 @@ final class CalendarService {
 
             if (try? store.saveCalendar(calendar, commit: true)) != nil {
                 rememberedCalendarID = calendar.calendarIdentifier
+                setupProblem = nil
                 return calendar
             }
         }
+        setupProblem = .noCalendarAvailable
         throw Failure.noCalendarAvailable
     }
 
@@ -166,6 +191,27 @@ final class CalendarService {
         return store.calendars(for: .event)
             .filter { $0.calendarIdentifier != ours }
             .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    /// Raises the alert for `-blockeySetupProblem`. Called after the demo seeding, because seeding
+    /// creates the Blockey calendar through `ensureBlockeyCalendar()`, which clears the problem.
+    func demoRaiseSetupProblem() { setupProblem = .noCalendarAvailable }
+    #endif
+
+    /// Called when the user has seen the setup alert, whichever button they pressed.
+    func acknowledgeSetupProblem() { setupProblem = nil }
+
+    /// Whether there is any calendar to plan around, for the "no calendars" and "all hidden"
+    /// empty states. Never keyed on the Blockey calendar: a fresh install has none yet and is
+    /// `.ready`. Without access nothing can be said, so that also reads `.ready`.
+    func availability(ignoring hidden: Set<String>) -> CalendarAvailability {
+        guard access.isGranted else { return .ready }
+        #if DEBUG && targetEnvironment(simulator)
+        if let forced = DemoScenario.forcedAvailability { return forced }
+        #endif
+        return CalendarAvailability.resolve(
+            calendarIDs: selectableCalendars().map(\.calendarIdentifier), hidden: hidden)
     }
 
     // MARK: - Reading

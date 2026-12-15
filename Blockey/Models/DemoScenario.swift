@@ -146,6 +146,84 @@ enum DemoScenario {
         ProcessInfo.processInfo.arguments.contains("-blockeyNoTasks")
     }
 
+    /// `-blockeyForceAccess denied|restricted|writeOnly|undetermined` makes `CalendarService`
+    /// report that access (E8 screens). Read inside `refreshAccessStatus()`, so the scenePhase
+    /// refresh cannot overwrite it. It changes only the observed value; no store is touched.
+    static var forcedAccess: CalendarService.Access? {
+        switch value(after: "-blockeyForceAccess") {
+        case "denied": return .denied
+        case "restricted": return .restricted
+        case "writeOnly": return .writeOnly
+        case "undetermined": return .undetermined
+        default: return nil
+        }
+    }
+
+    /// `-blockeySetupProblem` raises the "no calendar available" alert without creating anything.
+    static var forcesSetupProblem: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeySetupProblem")
+    }
+
+    /// `-blockeyAvailability noCalendars|allHidden` overrides what `availability(ignoring:)` reports.
+    static var forcedAvailability: CalendarAvailability? {
+        switch value(after: "-blockeyAvailability") {
+        case "noCalendars": return .noCalendars
+        case "allHidden": return .allHidden
+        default: return nil
+        }
+    }
+
+    /// `-blockeyInvertedWindow` stores a planning window that ends before it starts (22:00 to
+    /// 07:00), through the same defaults the Settings pickers write.
+    static var wantsInvertedWindow: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeyInvertedWindow")
+    }
+
+    /// Applies or undoes the inverted window for this launch. It runs on every launch (not only
+    /// demo ones), so a run without the flag puts the owner's own window back instead of leaving
+    /// 22:00 to 07:00 behind in the simulator's defaults. The prior values (or their absence) are
+    /// kept under two private keys while the flag is in force.
+    static func syncInvertedWindow() {
+        let defaults = UserDefaults.standard
+        let hold = "demoPriorWindow"
+        let priorKeys = [SettingsKey.dayStartMinute, SettingsKey.dayEndMinute]
+        if wantsInvertedWindow {
+            if defaults.dictionary(forKey: hold) == nil {
+                // -1 stands for "was unset" (NSNull is not a property-list type), so restoring
+                // removes the key rather than pinning a default.
+                defaults.set(Dictionary(uniqueKeysWithValues: priorKeys.map { key in
+                    (key, defaults.object(forKey: key) as? Int ?? -1)
+                }), forKey: hold)
+            }
+            defaults.set(22 * 60, forKey: SettingsKey.dayStartMinute)
+            defaults.set(7 * 60, forKey: SettingsKey.dayEndMinute)
+        } else if let prior = defaults.dictionary(forKey: hold) {
+            for key in priorKeys {
+                if let value = prior[key] as? Int, value >= 0 {
+                    defaults.set(value, forKey: key)
+                } else {
+                    defaults.removeObject(forKey: key)
+                }
+            }
+            defaults.removeObject(forKey: hold)
+        }
+    }
+
+    /// `-blockeyStickyBanner` shows a failure warning that carries Undo, which must stay until
+    /// dismissed; `-blockeyStickyDismiss` then taps its xmark's action after a moment.
+    static var wantsStickyBanner: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeyStickyBanner")
+    }
+    static var dismissesStickyBanner: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeyStickyDismiss")
+    }
+
+    /// `-blockeyNoMeetings` skips the seeded demo meetings, so the no-calendars and all-hidden
+    /// screens are shot as a real user would see them (nothing in the day).
+    static var seedsNoMeetings: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeyNoMeetings")
+    }
+
     /// `-blockeyHoldBanner` stops the banner timer, so a screenshot can catch it.
     static var holdsBanner: Bool {
         ProcessInfo.processInfo.arguments.contains("-blockeyHoldBanner")
@@ -310,7 +388,12 @@ enum DemoScenario {
         // Blocks live in the calendar and survive app reinstalls, so a repeat
         // demo run would stack a second plan on top of the first.
         _ = try? calendars.deleteAllBlocks(on: date)
-        calendars.seedDemoMeetings(on: date)
+        if seedsNoMeetings {
+            // Simulator events outlive the app, so earlier demo runs left their meetings behind.
+            calendars.clearDemoMeetings(on: date)
+        } else {
+            calendars.seedDemoMeetings(on: date)
+        }
         if wantsOvernightEvent { calendars.seedDemoOvernightEvent(on: date) }
         calendars.seedDemoHistory(now: date)
         seedDemoStreak(context: context, now: date)

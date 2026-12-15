@@ -142,7 +142,7 @@ struct DayPlannerTests {
         #expect(tasks[0].droppedFromTemplate)
         #expect(tasks[0].categoryRaw == "deep")
         #expect(result.message(day: "today") == PlanMessage(
-            text: "Added 1 block. 1 couldn\u{2019}t be saved to your calendar and is in your inbox.",
+            text: "Added 1 block. 1 could not be saved and is back in your inbox.",
             isWarning: true))
     }
 
@@ -349,7 +349,8 @@ struct DayPlannerTests {
         rig.writer.addFixed("All day busy", range(7, 22))
         let result = rig.planner.fillDay(inputs: inputs(), openTasks: [t])
         #expect(result.placed == 0)
-        #expect(result.message == PlanMessage(text: "Nothing fits in the time you have left", isWarning: true))
+        #expect(result.message == PlanMessage(text: "Nothing fits in the time you have left",
+                                                     isWarning: true, isAdvisory: true))
         #expect(try inbox(rig.context).count == 1)
 
         let rig2 = try makeRig()
@@ -519,7 +520,7 @@ struct StampMessageTests {
     func failureMessage() throws {
         let (r, _) = try result(rows: [("A", 9 * 60, 30), ("B", 10 * 60, 30)], failCreate: [0, 1])
         #expect(r.message(day: "today").text
-                == "No blocks added. 2 couldn\u{2019}t be saved to your calendar and are in your inbox.")
+                == "No blocks added. 2 could not be saved and are back in your inbox.")
         #expect(r.message(day: "today").isWarning)
     }
 

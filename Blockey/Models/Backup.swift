@@ -209,7 +209,7 @@ struct BlockeyBackup: Codable {
             // The window is one setting in two parts. A lone half cannot be checked against the
             // other, so it is ignored rather than guessed at.
             if let start = s.dayStartMinute, let end = s.dayEndMinute,
-               (0...1440).contains(start), (0...1440).contains(end), start < end {
+               DaySchedule.windowProblem(startMinute: start, endMinute: end) == nil {
                 plan.settings.dayStartMinute = start
                 plan.settings.dayEndMinute = end
             }
@@ -334,7 +334,8 @@ extension BlockeyBackup.Settings {
             .split(separator: "\n").map(String.init).sorted()
         return BlockeyBackup.Settings(
             dayStartMinute: int(SettingsKey.dayStartMinute, SettingsKey.defaultDayStart),
-            dayEndMinute: int(SettingsKey.dayEndMinute, SettingsKey.defaultDayEnd),
+            // A pre-E8 "12:00 AM" was stored as 0; export it as the midnight it meant, so a restore keeps it.
+            dayEndMinute: DaySchedule.effectiveEndMinute(stored: int(SettingsKey.dayEndMinute, SettingsKey.defaultDayEnd)),
             snapMinutes: int(SettingsKey.snapMinutes, SettingsKey.defaultSnap),
             hiddenCalendarIDs: hidden,
             alarmEnabled: defaults.bool(forKey: SettingsKey.alarmEnabled),

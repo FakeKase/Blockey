@@ -72,12 +72,33 @@ struct BannerKeepsUndoTests {
         #expect(PlanBanner.keepingUndo(added, over: pending).id == pending.id)
     }
 
-    @Test("An advisory banner shows when nothing is up, or the banner up has no Undo")
-    func advisoryShowsOtherwise() {
+    @Test("An advisory banner shows when nothing is up, or the banner up is plain (no Undo, not sticky)")
+    func advisoryShowsOverNothingOrAPlainBanner() {
         let advisory = PlanBanner(text: "x", isWarning: true, isAdvisory: true)
         #expect(PlanBanner.keepingUndo(advisory, over: nil).id == advisory.id)
         let plain = PlanBanner(text: "Added")
         #expect(PlanBanner.keepingUndo(advisory, over: plain).id == advisory.id)
+        // An advisory warning is not sticky either, so one hint replaces another.
+        let earlier = PlanBanner(text: "y", isWarning: true, isAdvisory: true)
+        #expect(PlanBanner.keepingUndo(advisory, over: earlier).id == advisory.id)
+    }
+
+    @Test("An advisory banner yields to a sticky warning that carries no Undo")
+    func advisoryYieldsToStickyWarning() {
+        let failure = PlanBanner(text: "Could not save", isWarning: true)
+        #expect(failure.isSticky && failure.undo == nil)
+        let hint = PlanBanner.tapHint("That time has passed. Tap a later time.")
+        #expect(PlanBanner.keepingUndo(hint, over: failure).id == failure.id)
+        #expect(PlanBanner.presenting(hint, over: failure) == nil)
+        let added = PlanBanner(text: "Added", isAdvisory: true)
+        #expect(PlanBanner.keepingUndo(added, over: failure).id == failure.id)
+    }
+
+    @Test("A real action still replaces a sticky warning")
+    func realActionReplacesStickyWarning() {
+        let failure = PlanBanner(text: "Could not save", isWarning: true)
+        let next = PlanBanner(text: "Moved 1 task to the day")
+        #expect(PlanBanner.keepingUndo(next, over: failure).id == next.id)
     }
 
     @Test("A banner that is the result of a real action still replaces an Undo, as before")

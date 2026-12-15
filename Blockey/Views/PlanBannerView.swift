@@ -41,16 +41,22 @@ struct PlanBanner: Identifiable, Equatable {
     /// beside it (the banner holds one record, and two rows would crowd the bar). The caller
     /// speaks the dropped text to VoiceOver, since nothing else will.
     static func keepingUndo(_ incoming: PlanBanner, over current: PlanBanner?) -> PlanBanner {
-        if incoming.isAdvisory, let current, current.undo != nil { return current }
+        if incoming.isAdvisory, let current, current.undo != nil || current.isSticky { return current }
         return incoming
     }
 
-    /// How long it stays when nothing is holding it open.
+    /// A warning that reports failed or lost work stays until the user dismisses it: an error
+    /// that vanishes on a timer may as well not have been shown (owner decision Q4). Advisory
+    /// warnings (a mis-tap hint, "nothing fits") keep a timer.
+    var isSticky: Bool { isWarning && !isAdvisory }
+
+    /// How long it stays when nothing is holding it open, or nil when it stays until dismissed.
     ///
-    /// Warnings linger because an error that disappears in 2.6 seconds may as well not have
-    /// been shown. A banner with an Undo button gets longer than a plain success, because
-    /// reaching for it takes a moment.
-    var lifetime: TimeInterval {
+    /// An advisory warning still lingers a little (7 s). A banner with an Undo button gets
+    /// longer than a plain success, because reaching for it takes a moment. This is the single
+    /// source of timing; the timer in TodayView must treat nil as "no timer".
+    var lifetime: TimeInterval? {
+        if isSticky { return nil }
         if isWarning { return 7 }
         if undo != nil { return 6 }
         if afterUndo { return 4 }
@@ -89,44 +95,73 @@ struct PlanBannerView: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverRunning
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    var body: some View {
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-            : AnyLayout(HStackLayout(spacing: 4))
+    /// The timer is off under VoiceOver, and a sticky warning has no timer at all, so the
+    /// message needs an explicit way out (tokens 4.4 seam, ADR 009 decision 3).
+    private var showsDismiss: Bool { voiceOverRunning || banner.isSticky }
 
-        layout {
-            message
-            if banner.undo != nil {
-                Button(action: onUndo) {
-                    // A text-only button has no shape to say "tappable" now that ink is the
-                    // accent (tokens 4.4), so it carries a symbol. The label stays "Undo".
-                    HStack(spacing: Spacing.xxs) {
-                        Image(systemName: "arrow.uturn.backward")
-                            .font(.footnote)
-                            .accessibilityHidden(true)
-                        Text("Undo")
-                    }
-                    .typeRole(.chipTitle)
-                    .foregroundStyle(ColorRole.inkPrimary.color)
-                    // Padding before the frame: the label is wider than 44pt, so the frame alone
-                    // left the text about 4pt from the card edge. This gives ~12pt and a wider hit.
-                    .padding(.horizontal, Spacing.xs)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
+    @ViewBuilder
+    private var content: some View {
+        if typeSize.isAccessibilitySize {
+            // Message and xmark share the first row (the xmark stays top-trailing, where a thumb
+            // and a screen reader both look for it), and Undo takes its own row below, so neither
+            // squeezes the sentence into a sliver.
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .top, spacing: 4) {
+                    message
+                    if showsDismiss { dismissButton }
                 }
-                .accessibilityHint(banner.undoHint)
+                if banner.undo != nil { undoButton }
             }
-            // The timer is off under VoiceOver, so the message needs a way out.
-            if voiceOverRunning {
-                Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                        .foregroundStyle(ColorRole.inkPrimary.color)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("Dismiss")
+            .padding(.bottom, Spacing.xxs)
+        } else {
+            // 8 between Undo and the xmark when both show, so a thumb aimed at one is less
+            // likely to land on the other.
+            HStack(spacing: banner.undo != nil && showsDismiss ? 8 : 4) {
+                message
+                if banner.undo != nil { undoButton }
+                if showsDismiss { dismissButton }
             }
         }
+    }
+
+    private var undoButton: some View {
+        Button(action: onUndo) {
+            // A text-only button has no shape to say "tappable" now that ink is the
+            // accent (tokens 4.4), so it carries a symbol. The label stays "Undo".
+            HStack(spacing: Spacing.xxs) {
+                Image(systemName: "arrow.uturn.backward")
+                    .font(.footnote)
+                    .accessibilityHidden(true)
+                Text("Undo")
+            }
+            .typeRole(.chipTitle)
+            .foregroundStyle(ColorRole.inkPrimary.color)
+            // Padding before the frame: the label is wider than 44pt, so the frame alone
+            // left the text about 4pt from the card edge. This gives ~12pt and a wider hit.
+            .padding(.horizontal, Spacing.xs)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityHint(banner.undoHint)
+    }
+
+    private var dismissButton: some View {
+        Button(action: onDismiss) {
+            Image(systemName: "xmark")
+                // Capped like the day chevrons: a 44pt target does not need a glyph that grows
+                // with the text, and at accessibility sizes it would crowd the sentence.
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .foregroundStyle(ColorRole.inkPrimary.color)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Dismiss")
+        // Dismissing a banner that still offers Undo throws the way back away.
+        .accessibilityHint(banner.undo != nil ? "You will not be able to undo" : "")
+    }
+
+    var body: some View {
+        content
         .padding(.leading, 12)
         .padding(.trailing, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -146,7 +181,8 @@ struct PlanBannerView: View {
 
     private var bodyTap: BodyTap {
         if banner.action != nil { return .action }
-        return banner.undo != nil ? .nothing : .dismiss
+        // A sticky banner is left to the xmark, so a stray tap cannot drop an unread failure.
+        return banner.undo != nil || banner.isSticky ? .nothing : .dismiss
     }
 
     @ViewBuilder

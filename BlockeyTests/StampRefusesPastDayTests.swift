@@ -102,7 +102,8 @@ struct StampRefusesPastDayTests {
         #expect(result.created.isEmpty)
         #expect(result.unplaced.isEmpty && result.failures.isEmpty && result.insertedTaskIDs.isEmpty)
         #expect(!result.undo.hasEffect)
-        #expect(result.message(day: "yesterday") == PlanMessage(text: PlanCopy.planDayHasPassed, isWarning: true))
+        #expect(result.message(day: "yesterday") == PlanMessage(text: PlanCopy.planDayHasPassed, isWarning: true,
+                                                                  isAdvisory: true))
         #expect(rig.writer.createCalls == 0)
         #expect(try inboxCount(rig) == 0)
         #expect(try streakDays(rig) == 0)
