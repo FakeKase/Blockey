@@ -38,7 +38,7 @@ Fewest taps for a new user: 4 (`Continue` three times, then `Allow calendar acce
 
 ## 2. Slides
 
-Four pages. Every headline is at most 4 words, every body is one sentence of at most 60 characters in English (Thai runs longer, so each body has room for 3 lines). Product words match the app: "block", "meetings", "template", "calendar". No inbox (the Today-first spec moved it behind a toolbar icon; a new user does not need it yet). No emoji anywhere.
+Four pages. Every headline is at most 5 words, every body is one sentence of at most 70 characters in English (Thai runs longer, so each body has room for 3 lines). Product words match the app: "block", "meetings", "template", "calendar". No inbox (the Today-first spec moved it behind a toolbar icon; a new user does not need it yet). No emoji anywhere.
 
 | # | Goal | Headline | Body | Button |
 |---|---|---|---|---|
@@ -54,7 +54,7 @@ Notes on the copy:
 - Slide 3 does not name "Add my Workday" or the sample. See section 6.
 - One sentence per slide, by owner decision. No second "how to" line.
 
-All strings live in one Foundation-only `WelcomeCopy` enum (like `PlanCopy`), so a translation pass has one file to touch. A test pins: no em dash, each body at most 60 characters, each headline at most 4 words.
+All strings live in one Foundation-only `WelcomeCopy` enum (like `PlanCopy`), so a translation pass has one file to touch. A test pins: no em dash, each body at most 70 characters, each headline at most 5 words.
 
 ## 3. Layout and components
 
