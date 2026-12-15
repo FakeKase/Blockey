@@ -31,11 +31,15 @@ struct AccessStateTests {
 
     @Test("Each access state has one screen")
     func screens() {
-        #expect(RootScreen.screen(for: .granted) == .today)
-        #expect(RootScreen.screen(for: .undetermined) == .asking)
-        #expect(RootScreen.screen(for: .denied) == .blocked(.denied))
-        #expect(RootScreen.screen(for: .restricted) == .blocked(.restricted))
-        #expect(RootScreen.screen(for: .writeOnly) == .blocked(.writeOnly))
+        for seen in [true, false] {
+            #expect(RootScreen.screen(for: .granted, hasSeenWelcome: seen) == .today)
+            #expect(RootScreen.screen(for: .denied, hasSeenWelcome: seen) == .blocked(.denied))
+            #expect(RootScreen.screen(for: .restricted, hasSeenWelcome: seen) == .blocked(.restricted))
+            #expect(RootScreen.screen(for: .writeOnly, hasSeenWelcome: seen) == .blocked(.writeOnly))
+        }
+        // The slides are first run only; once seen, the fallback ask stays (E10, ADR 009 decision 5).
+        #expect(RootScreen.screen(for: .undetermined, hasSeenWelcome: false) == .welcome)
+        #expect(RootScreen.screen(for: .undetermined, hasSeenWelcome: true) == .asking)
     }
 }
 

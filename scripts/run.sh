@@ -9,7 +9,7 @@ xcrun simctl bootstatus "$SIM_NAME" -b >/dev/null 2>&1 || true
 xcrun simctl uninstall "$SIM_NAME" "$BUNDLE_ID" >/dev/null 2>&1 || true
 xcrun simctl install "$SIM_NAME" "$APP_PATH"
 xcrun simctl privacy "$SIM_NAME" grant calendar "$BUNDLE_ID" >/dev/null 2>&1 || true
-xcrun simctl launch "$SIM_NAME" "$BUNDLE_ID" >/dev/null
+xcrun simctl launch "$SIM_NAME" "$BUNDLE_ID" ${BLOCKEY_WELCOME:+-blockeyWelcome} ${BLOCKEY_EXTRA} >/dev/null
 sleep 3
 xcrun simctl io "$SIM_NAME" screenshot "$SHOT" >/dev/null 2>&1
 echo "launched; screenshot -> $SHOT"

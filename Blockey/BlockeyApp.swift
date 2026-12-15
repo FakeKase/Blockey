@@ -91,6 +91,11 @@ enum SettingsKey {
     /// A one-time flag, deliberately not backed up (see `BlockeyBackup.Settings`): a reinstall re-seeds, which merges and so is harmless.
     static let hasSeededStreak = "hasSeededStreakHistory"
 
+    /// Set when the user taps the welcome slides' last button. Never reset. A one-time flag,
+    /// deliberately not backed up (see `BlockeyBackup.Settings`): a restore cannot change calendar
+    /// access, and a reinstall resets both, so the slides correctly show again.
+    static let hasSeenWelcome = "hasSeenWelcome"
+
     static let defaultDayStart = 7 * 60
     static let defaultDayEnd = 22 * 60
     static let defaultSnap = 15

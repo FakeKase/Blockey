@@ -115,6 +115,19 @@ enum DemoScenario {
     static var editorEmoji: String? { value(after: "-blockeyEditorEmoji") }
     static var editorColor: String? { value(after: "-blockeyEditorColor") }
     static var archiveSheetSlug: String? { value(after: "-blockeyArchiveSheet") }
+    /// `-blockeyWelcome` shows the welcome slides whatever the flag and calendar access say (the
+    /// scripts grant access before launch, so they would never show otherwise).
+    /// `-blockeyWelcomeReplay` opens Settings' replay cover (pair it with `-blockeySettings`).
+    static var wantsWelcome: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeyWelcome")
+    }
+    /// `-blockeyWelcomePage <0-3>` starts the slides on that page, so each can be screenshotted
+    /// without a tap.
+    static var welcomePage: Int? { value(after: "-blockeyWelcomePage").flatMap(Int.init) }
+    static var wantsWelcomeReplay: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeyWelcomeReplay")
+    }
+
     /// `-blockeyEditorAutoSave` saves the pre-filled Add editor at once, so a screenshot can show
     /// the composer after a category was created from its New chip.
     static var wantsEditorAutoSave: Bool {

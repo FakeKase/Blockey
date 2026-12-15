@@ -26,6 +26,9 @@ struct SettingsView: View {
 
     @Query private var activityDays: [ActivityDay]
 
+    // Not under DEBUG: the Help section and its cover ship in release builds.
+    @State private var showsWelcomeReplay = false
+
     #if DEBUG
     @State private var tokenProbe = TokenProbe.load()
     @State private var tokenProbeReport: String?
@@ -145,6 +148,16 @@ struct SettingsView: View {
 
                 Section {
                     Button {
+                        showsWelcomeReplay = true
+                    } label: {
+                        Label("Show the welcome slides", systemImage: "questionmark.circle")
+                    }
+                } header: {
+                    Text("Help").sectionHeader()
+                }
+
+                Section {
+                    Button {
                         exportBackup()
                     } label: {
                         Label("Export tasks & templates", systemImage: "square.and.arrow.up")
@@ -172,8 +185,15 @@ struct SettingsView: View {
             }
             #if DEBUG && targetEnvironment(simulator)
             .navigationDestination(isPresented: $demoPushCategories) { CategoriesListView() }
-            .task { if DemoScenario.wantsCategories { demoPushCategories = true } }
+            .task {
+                if DemoScenario.wantsCategories { demoPushCategories = true }
+                if DemoScenario.wantsWelcomeReplay { showsWelcomeReplay = true }
+            }
             #endif
+            // Replay never writes or clears the first-run flag and never asks for access.
+            .fullScreenCover(isPresented: $showsWelcomeReplay) {
+                WelcomeView(mode: .replay, onClose: { showsWelcomeReplay = false })
+            }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
