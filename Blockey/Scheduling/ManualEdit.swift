@@ -1,0 +1,143 @@
+import Foundation
+
+/// The rules for a manual edit of a block: dragging it, stretching it, or changing its time and
+/// length in the sheet. One gate for all of them (`docs/ui-spec-timeline-touch.md` section 7 and
+/// the architect addendum R0 to R3), so a drag, a resize and the sheet cannot disagree.
+///
+/// The policy in one paragraph. A manual edit may overlap a fixed event and is never refused for
+/// it (the marker says so instead). A manual edit may not *create* a midnight crossing: one block
+/// belongs to one day for Clear, rollover and per-day coverage. A block that already crosses
+/// midnight (Calendar.app can make one) is not offered drag or resize, and an unchanged range
+/// always saves, so its title and category stay editable. Automatic placement is not governed
+/// here; it still never overlaps a fixed event.
+///
+/// Pure: no SwiftUI, EventKit or SwiftData. Every function takes the `Calendar`, because the
+/// owner's Mac is Buddhist and two days a year are not 24 hours long.
+enum ManualEdit {
+
+    /// Resize is offered only at this length or longer (E4: shorter blocks have no grabber).
+    static let minimumResizableDuration: TimeInterval = 30 * 60
+
+    /// The one ceiling the sheet's chips, stepper and wheel share. Applies to `maxMinutes` only:
+    /// a drag or a resize is bounded by the day, not by this.
+    static let sheetCeilingMinutes = CustomLength.inboxMaximum
+
+    /// Shortest a resize can leave a block, whatever the snap (a 30 minute snap gives 30).
+    static let resizeFloorMinutes = 15
+
+    // MARK: Day
+
+    /// The calendar day that contains `date`: midnight to the next midnight, in real elapsed time,
+    /// so a spring-forward day is 23 hours and a fall-back day 25.
+    private static func dayRange(containing date: Date, calendar: Calendar) -> TimeRange {
+        let start = calendar.startOfDay(for: date)
+        if let end = calendar.dateInterval(of: .day, for: date)?.end, end > start {
+            return TimeRange(start: start, end: end)
+        }
+        // A calendar that cannot say: the nearest honest answer is 24 hours.
+        return TimeRange(start: start, duration: 86_400)
+    }
+
+    /// The calendar day intersected with what the timeline shows. `visible` can start before
+    /// midnight (an overnight event stretches it), and a block dragged up into that stretch would
+    /// save into yesterday. Nil when the two do not meet, which means "no edit".
+    static func dayBounds(day: Date, visible: TimeRange, calendar: Calendar) -> TimeRange? {
+        visible.clamped(to: dayRange(containing: day, calendar: calendar))
+    }
+
+    /// Whether `range` lies wholly inside the day `day`. A range ending exactly at the next
+    /// midnight is inside (half-open), so 23:00 for 60 minutes is allowed. Gates drag and resize:
+    /// a block that is not inside the selected day is treated as uneditable by both.
+    static func isInsideDay(_ range: TimeRange, day: Date, calendar: Calendar) -> Bool {
+        dayRange(containing: day, calendar: calendar).contains(range)
+    }
+
+    // MARK: Drag and resize
+
+    /// `original` moved by `translation` seconds, snapped to the grid and then clamped into
+    /// `bounds`, keeping its duration. Snap first, then clamp: clamping last is what keeps the
+    /// result inside the bounds when the bounds are not on the grid. A block longer than `bounds`
+    /// pins to `bounds.start` (it is not draggable in the first place; this just never traps).
+    static func snappedMove(original: TimeRange, translation: TimeInterval, snapMinutes: Int,
+                            bounds: TimeRange, calendar: Calendar) -> TimeRange {
+        let moved = DaySchedule.snap(original.start.addingTimeInterval(translation),
+                                     toMinutes: snapMinutes, calendar: calendar)
+        let latest = bounds.end.addingTimeInterval(-original.duration)
+        let start = Swift.min(Swift.max(moved, bounds.start), Swift.max(bounds.start, latest))
+        return TimeRange(start: start, duration: original.duration)
+    }
+
+    /// `original` with its end moved by `translation` seconds, snapped, then held between the
+    /// floor (`max(snap, 15)` minutes after the start) and `bounds.end`. Never a 480 cap: that is
+    /// the sheet's ceiling, and a resize is bounded by the day.
+    static func snappedResize(original: TimeRange, translation: TimeInterval, snapMinutes: Int,
+                              bounds: TimeRange, calendar: Calendar) -> TimeRange {
+        let snapped = DaySchedule.snap(original.end.addingTimeInterval(translation),
+                                       toMinutes: snapMinutes, calendar: calendar)
+        let floor = original.start.addingTimeInterval(
+            TimeInterval(Swift.max(snapMinutes, resizeFloorMinutes) * 60))
+        let end = Swift.min(Swift.max(snapped, floor), Swift.max(floor, bounds.end))
+        return TimeRange(start: original.start, end: end)
+    }
+
+    /// Whether a block this long gets a resize grabber and gesture.
+    static func canResize(duration: TimeInterval) -> Bool {
+        duration >= minimumResizableDuration
+    }
+
+    // MARK: Midnight
+
+    /// Whole minutes from `start` to the next midnight, uncapped and never negative. Elapsed
+    /// time, so 00:00 on 2027-03-14 in New York is 1380 and on 2027-11-07 is 1500.
+    static func roomToMidnight(start: Date, calendar: Calendar) -> Int {
+        let end = dayRange(containing: start, calendar: calendar).end
+        return Swift.max(0, Int(end.timeIntervalSince(start) / 60))
+    }
+
+    /// The longest length the sheet's chips, stepper and wheel offer from `start`: the room to
+    /// midnight, capped at 480 and rounded down to 5. May be 0 (23:58), which means nothing fits.
+    static func maxMinutes(start: Date, calendar: Calendar) -> Int {
+        let capped = Swift.min(sheetCeilingMinutes, roomToMidnight(start: start, calendar: calendar))
+        return capped / CustomLength.step * CustomLength.step
+    }
+
+    /// The stepper's range. `5...maxMinutes` traps when `maxMinutes` is under 5 (`5...0` is an
+    /// invalid range), so the sheet builds its range here and the notice row and the disabled
+    /// Save carry the error instead.
+    static func stepperRange(maxMinutes: Int) -> ClosedRange<Int> {
+        CustomLength.minimum...Swift.max(CustomLength.minimum, maxMinutes)
+    }
+
+    /// Whether saving `proposed` over `original` would *create* a midnight crossing. False when
+    /// the range is unchanged (an unchanged range always saves, so a block that already crosses
+    /// can still be renamed), and false for a range ending exactly at the next midnight.
+    static func crossesMidnightByEdit(original: TimeRange, proposed: TimeRange, calendar: Calendar) -> Bool {
+        if isUnchanged(original: original, proposed: proposed) { return false }
+        return proposed.end > dayRange(containing: proposed.start, calendar: calendar).end
+    }
+
+    /// Whether the sheet's proposed range is the original, at minute resolution. The sheet holds
+    /// a whole number of minutes, so a block with stray seconds (22:00 to 00:30:30 from
+    /// Calendar.app) would otherwise always read as edited and could not even be renamed.
+    static func isUnchanged(original: TimeRange, proposed: TimeRange) -> Bool {
+        proposed.start == original.start
+            && Int(proposed.duration / 60) == Int(original.duration / 60)
+    }
+
+    /// What Save writes: the original range, seconds and all, when the edit did not change it.
+    static func rangeToSave(original: TimeRange, proposed: TimeRange) -> TimeRange {
+        isUnchanged(original: original, proposed: proposed) ? original : proposed
+    }
+
+    // MARK: Overlap
+
+    /// The items that really intersect `proposed`, in start order. Half-open: a block that ends
+    /// exactly when a meeting starts does not overlap it. Generic over the item so `Scheduling/`
+    /// never learns what a `Block` is; the view passes `blockingFixed` and gets titles back.
+    static func conflicts<T>(_ proposed: TimeRange, with items: [T], range: (T) -> TimeRange) -> [T] {
+        guard !proposed.isEmpty else { return [] }
+        return items
+            .filter { range($0).overlaps(proposed) }
+            .sorted { range($0).start < range($1).start }
+    }
+}

@@ -19,7 +19,14 @@ struct TimelineCanvas: View {
     let visible: TimeRange
     let window: TimeRange
     let blocks: [Block]
+    /// What is drawn as a meeting.
     let fixed: [Block]
+    /// What takes time (`DayContents.blockingFixed`): the overlap marker and the drop haptic read
+    /// this, not `fixed`, so A1 can show an event without it marking a block.
+    let blockingFixed: [Block]
+    /// The selected day. Not derived from `visible.start` (an overnight event puts that before
+    /// midnight) or from `window`: the day bounds and "is this block inside the day" need the day.
+    let day: Date
     /// Gaps large enough to hold the armed task. Empty when nothing is armed.
     let candidateGaps: [TimeRange]
     /// Free gaps a tap can turn into a block, for VoiceOver. Empty while a task is armed (the
@@ -38,6 +45,11 @@ struct TimelineCanvas: View {
     var onMove: (Block, TimeRange) -> Void
 
     @State private var drag: DragState?
+    /// Bumped when a drag or resize is committed, to fire the drop haptic once. The overlap
+    /// decides which one, so a drop onto a meeting reads differently from a clean one.
+    @State private var drop = DropFeedback()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     private let hourHeight: CGFloat = 64
     private let gutterWidth: CGFloat = 52
@@ -47,7 +59,52 @@ struct TimelineCanvas: View {
         enum Mode { case move, resize }
         let id: String
         let mode: Mode
+        /// Raw finger travel, so a moved chip follows the finger smoothly.
         var offset: CGFloat
+        /// Where the edit would land if the finger lifted now, snapped and held inside the day.
+        /// The snap haptic, the live time on the chip and the live overlap marker all read this.
+        var proposed: TimeRange
+    }
+
+    struct DropFeedback: Equatable {
+        var id = 0
+        var overlapsMeeting = false
+    }
+
+    /// Chip geometry for the trailing strip (`docs/ui-spec-timeline-touch.md` 5.2). An editable
+    /// block of 30 minutes or more, or one that overlaps a meeting, reserves the strip inside the
+    /// chip, so the title and time lay out in what is left and can never meet the grabber or the
+    /// marker. Built from the spacing scale: 4 gap, 20 grabber, 4 edge.
+    enum Strip {
+        static let grabberWidth: CGFloat = 20
+        static let grabberHeight: CGFloat = 3
+        static let width: CGFloat = Spacing.xxs + grabberWidth + Spacing.xxs
+        /// The marker disc. A fixed size on purpose, like the 7 pt now-dot: the chip is capped and a
+        /// scaled "!" would outgrow a 16 pt disc.
+        static let markerDiameter: CGFloat = 16
+        /// Centred in the strip, so the trailing gap is whatever is left: 6 pt.
+        static let markerTrailing: CGFloat = (width - markerDiameter) / 2
+        /// The resize target: flush to the chip's trailing edge and inside the chip only.
+        static let hitWidth: CGFloat = 44
+        static let hitMaxHeight: CGFloat = 44
+        /// Finger travel before a touch in the zone becomes a resize. Under it, a tap falls through.
+        static let resizeThreshold: CGFloat = 8
+    }
+
+    /// The bounds a move or resize is held in: the calendar day intersected with what is visible.
+    private var editBounds: TimeRange? {
+        ManualEdit.dayBounds(day: day, visible: visible, calendar: calendar)
+    }
+
+    /// Drag and resize are offered only on a block Blockey can edit whose stored range lies wholly
+    /// inside the selected day. A block that already crosses midnight (Calendar.app can make one)
+    /// behaves like an uneditable one for both; tap still opens its sheet (addendum R0.2).
+    private func canMoveOrResize(_ block: Block) -> Bool {
+        block.isEditable && ManualEdit.isInsideDay(block.range, day: day, calendar: calendar)
+    }
+
+    private func overlappingMeetings(_ range: TimeRange) -> [Block] {
+        ManualEdit.conflicts(range, with: blockingFixed, range: \.range)
     }
 
     // MARK: Geometry
@@ -104,7 +161,11 @@ struct TimelineCanvas: View {
             .background(ColorRole.timelineOut.color)
             .onAppear { scrollToNow(proxy, animated: false) }
             .onChange(of: visible) { _, _ in scrollToNow(proxy, animated: true) }
-            .sensoryFeedback(.impact(weight: .light), trigger: drag?.id)
+            // A cancelled gesture never calls onEnded, so a lift could outlive backgrounding.
+            .onChange(of: scenePhase) { _, phase in
+                if phase != .active { drag = nil }
+            }
+            .modifier(DragHaptics(pickedUp: drag?.id, proposed: drag?.proposed, drop: drop))
         }
     }
 
@@ -325,29 +386,61 @@ struct TimelineCanvas: View {
 
     private func blockView(_ block: Block, slot: (x: CGFloat, width: CGFloat)) -> some View {
         let isDragging = drag?.id == block.id
-        let moveOffset = (isDragging && drag?.mode == .move) ? (drag?.offset ?? 0) : 0
-        let growth = (isDragging && drag?.mode == .resize) ? (drag?.offset ?? 0) : 0
-        let chipHeight = max(minimumBlockHeight, height(for: block.range) + growth)
+        let isMoving = isDragging && drag?.mode == .move
+        let isResizing = isDragging && drag?.mode == .resize
+        let moveOffset = isMoving ? (drag?.offset ?? 0) : 0
+        // While resizing, the chip is as tall as the snapped proposal, so it shows what will save.
+        let liveRange = isDragging ? (drag?.proposed ?? block.range) : block.range
+        let chipHeight = max(minimumBlockHeight, height(for: isResizing ? liveRange : block.range))
 
-        return BlockChip(block: block, availableHeight: chipHeight)
-            .frame(width: slot.width, height: drawnHeight(chipHeight), alignment: .top)
+        // Decided from the stored duration, so a chip does not gain or lose its strip mid-resize.
+        let showsGrabber = canMoveOrResize(block) && ManualEdit.canResize(duration: block.range.duration)
+        // The marker is derived on every render from the live range and the blocking meetings.
+        // Nothing is stored, so deleting the meeting removes it.
+        let overlaps = overlappingMeetings(liveRange)
+        let marked = !overlaps.isEmpty
+        let meetings = overlaps.map { OverlapCopy.Meeting(title: $0.title, range: $0.range) }
+        let drawn = drawnHeight(chipHeight)
+
+        return BlockChip(block: block, availableHeight: chipHeight,
+                         displayRange: liveRange,
+                         overlaps: meetings,
+                         reservesStrip: showsGrabber || marked)
+            .frame(width: slot.width, height: drawn, alignment: .top)
             // The invariant: a block never draws outside the time it occupies.
             // Content that cannot fit is cut off rather than allowed to spill
             // over its neighbours.
             .clipped()
+            .overlay(alignment: drawn < 24 ? .trailing : .topTrailing) {
+                if marked {
+                    OverlapMarker()
+                        .padding(.top, drawn < 24 ? 0 : Spacing.xxs)
+                        .padding(.trailing, Strip.markerTrailing)
+                        .transition(.opacity)
+                }
+            }
+            // 0.15 s fade in and out while dragging; none under Reduce Motion.
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: marked)
             .overlay(alignment: .bottomTrailing) {
-                if block.isEditable { resizeGrabber(for: block) }
+                if showsGrabber {
+                    resizeZone(for: block, drawnHeight: drawn)
+                        // Fades while the block moves, and stays while it is being resized.
+                        .opacity(isMoving ? 0 : 1)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: isMoving)
+                }
             }
             .shadow(color: .black.opacity(isDragging ? 0.18 : 0),
                     radius: isDragging ? 8 : 0, y: isDragging ? 4 : 0)
             .scaleEffect(isDragging ? 1.02 : 1)
-            .animation(.snappy(duration: 0.18), value: isDragging)
+            // The lift still applies under Reduce Motion, instantly.
+            .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: isDragging)
             .offset(x: gutterWidth + slot.x, y: y(for: block.range.start) + moveOffset)
             .zIndex(isDragging ? 10 : 1)
             .onTapGesture { onSelectBlock(block) }
             // A repeating or all-day event shares one identifier across every
-            // occurrence, so dragging this one would rewrite a different one.
-            .gesture(moveGesture(for: block), isEnabled: block.isEditable)
+            // occurrence, so dragging this one would rewrite a different one. A block that
+            // already crosses midnight is not draggable either.
+            .gesture(moveGesture(for: block), isEnabled: canMoveOrResize(block))
     }
 
     /// What a chip draws, one hairline short of the time it earns.
@@ -404,6 +497,22 @@ struct TimelineCanvas: View {
 
     // MARK: Gestures
 
+    /// Points of finger travel to seconds of time, at this canvas's scale.
+    private func seconds(_ points: CGFloat) -> TimeInterval {
+        TimeInterval(points / hourHeight * 3600)
+    }
+
+    /// The one commit path for a drag and a resize. The range was already held inside the day
+    /// by `ManualEdit`; this asks the gate once more, because the gate is the rule and the
+    /// clamps are only how the gesture stays inside it.
+    private func commit(_ block: Block, to proposed: TimeRange) {
+        guard proposed != block.range,
+              !ManualEdit.crossesMidnightByEdit(original: block.range, proposed: proposed, calendar: calendar)
+        else { return }
+        drop = DropFeedback(id: drop.id + 1, overlapsMeeting: !overlappingMeetings(proposed).isEmpty)
+        onMove(block, proposed)
+    }
+
     /// Long-press to pick a block up, then drag.
     ///
     /// A plain drag gesture here would fight the enclosing ScrollView: blocks
@@ -414,62 +523,121 @@ struct TimelineCanvas: View {
         LongPressGesture(minimumDuration: 0.28)
             .sequenced(before: DragGesture(minimumDistance: 0))
             .onChanged { value in
-                if case .second(true, let move?) = value {
-                    drag = DragState(id: block.id, mode: .move, offset: move.translation.height)
-                }
+                guard case .second(true, let move?) = value, let bounds = editBounds else { return }
+                // A resize owns the touch until it lifts.
+                if let drag, drag.id == block.id, drag.mode == .resize { return }
+                let proposed = ManualEdit.snappedMove(original: block.range,
+                                                      translation: seconds(move.translation.height),
+                                                      snapMinutes: snapMinutes, bounds: bounds, calendar: calendar)
+                drag = DragState(id: block.id, mode: .move, offset: move.translation.height, proposed: proposed)
             }
             .onEnded { value in
                 defer { drag = nil }
-                guard case .second(true, let move?) = value else { return }
-                let shift = TimeInterval(move.translation.height / hourHeight * 3600)
-                let moved = DaySchedule.snap(block.range.start.addingTimeInterval(shift),
-                                             toMinutes: snapMinutes,
-                                             calendar: calendar)
-                // Unclamped, a hard drag upward pushes the block into
-                // yesterday: it saves successfully and then vanishes, because
-                // the timeline only ever fetches the selected day.
-                let latest = visible.end.addingTimeInterval(-block.range.duration)
-                let bounded = min(max(moved, visible.start), max(visible.start, latest))
-                guard bounded != block.range.start else { return }
-                onMove(block, TimeRange(start: bounded, duration: block.range.duration))
+                guard case .second(true, let move?) = value, let bounds = editBounds else { return }
+                // Bounded by the day as well as by what is visible: an overnight event stretches
+                // `visible` before midnight, and a hard drag up would save into yesterday, where
+                // the block vanishes.
+                let proposed = ManualEdit.snappedMove(original: block.range,
+                                                      translation: seconds(move.translation.height),
+                                                      snapMinutes: snapMinutes, bounds: bounds, calendar: calendar)
+                commit(block, to: proposed)
             }
     }
 
-    /// The grab bar for changing a block's length. Higher priority than the
-    /// move gesture underneath it, or dragging the bottom edge would slide the
-    /// whole block instead of stretching it.
-    private func resizeGrabber(for block: Block) -> some View {
-        // Bottom-right, where Calendar puts it, which also frees the middle of the bottom edge for
-        // the move gesture. Only colour and position changed here: the size, the hit area and
-        // when it shows are E4's and E5's to decide. `onFillSecondary` is the one ink that clears
-        // 3:1 on every category fill (the old spine-at-55-percent did not on its own fill).
-        Capsule()
-            .fill(ColorRole.onFillSecondary.color)
-            .frame(width: 26, height: 3)
-            // Deliberate exception to the spacing scale: 3 pt lifts the 3 pt bar off the block's
-            // bottom edge, and neither 4 (xxs) nor 0 reads as a grabber there.
-            .padding(.bottom, 3)
-            .contentShape(Rectangle().inset(by: -10))
+    /// The resize target: a transparent 44 pt wide rectangle flush to the chip's trailing edge,
+    /// as tall as the chip allows (up to 44) and never below it, with the 20 x 3 grabber drawn
+    /// inside the reserved strip. The zone is higher priority than the move gesture beneath it, or
+    /// dragging the bottom edge would slide the whole block instead of stretching it. A touch that
+    /// moves less than 8 pt is a tap and falls through to the chip, which opens the sheet.
+    private func resizeZone(for block: Block, drawnHeight chipHeight: CGFloat) -> some View {
+        Color.clear
+            .frame(width: Strip.hitWidth, height: min(Strip.hitMaxHeight, chipHeight / 2))
+            .contentShape(Rectangle())
+            .overlay(alignment: .bottomTrailing) {
+                // `onFillSecondary` is the one ink that clears 3:1 on every category fill.
+                Capsule()
+                    .fill(ColorRole.onFillSecondary.color)
+                    .frame(width: Strip.grabberWidth, height: Strip.grabberHeight)
+                    .padding(.trailing, Spacing.xxs)
+                    .padding(.bottom, Spacing.xxs)
+                    .allowsHitTesting(false)
+            }
+            .accessibilityHidden(true)
+            // Global, not local: the zone sits at the bottom of a chip that grows with the finger,
+            // so a local translation would shrink as the zone moved under it.
             .highPriorityGesture(
-                DragGesture(minimumDistance: 4)
+                DragGesture(minimumDistance: Strip.resizeThreshold, coordinateSpace: .global)
                     .onChanged { value in
-                        drag = DragState(id: block.id, mode: .resize, offset: value.translation.height)
+                        // A move owns the touch until it lifts.
+                        if let drag, drag.id == block.id, drag.mode == .move { return }
+                        guard let bounds = editBounds else { return }
+                        let proposed = ManualEdit.snappedResize(original: block.range,
+                                                                translation: seconds(value.translation.height),
+                                                                snapMinutes: snapMinutes, bounds: bounds, calendar: calendar)
+                        drag = DragState(id: block.id, mode: .resize, offset: value.translation.height, proposed: proposed)
                     }
                     .onEnded { value in
                         defer { drag = nil }
-                        let change = TimeInterval(value.translation.height / hourHeight * 3600)
-                        let rawEnd = block.range.end.addingTimeInterval(change)
-                        let snapped = DaySchedule.snap(rawEnd, toMinutes: snapMinutes, calendar: calendar)
-                        // Never let a block collapse to nothing.
-                        let floor = block.range.start.addingTimeInterval(TimeInterval(snapMinutes * 60))
-                        let end = min(max(snapped, floor), max(floor, visible.end))
-                        guard end != block.range.end else { return }
-                        onMove(block, TimeRange(start: block.range.start, end: end))
+                        guard let bounds = editBounds else { return }
+                        let proposed = ManualEdit.snappedResize(original: block.range,
+                                                                translation: seconds(value.translation.height),
+                                                                snapMinutes: snapMinutes, bounds: bounds, calendar: calendar)
+                        commit(block, to: proposed)
                     }
             )
-            // After the gesture and the content shape, so the inset moves the grabber without
-            // widening what it catches.
-            .padding(.trailing, Spacing.xs)
+    }
+}
+
+/// Three distinct events, each once. Pickup: the id goes from nil to a value. Snap: the proposed
+/// range changes between two non-nil values (a bare `.selection` on the optional would also fire on
+/// pickup and on release). Drop: a committed edit bumps `drop`, and a landing on a meeting is a
+/// warning rather than a tap. Split into its own modifier so `body` stays cheap to type-check.
+private struct DragHaptics: ViewModifier {
+    let pickedUp: String?
+    let proposed: TimeRange?
+    let drop: TimelineCanvas.DropFeedback
+
+    /// Pure and explicitly typed, so the closures below are trivial for the type checker.
+    static func pickup(_ old: String?, _ new: String?) -> SensoryFeedback? {
+        if old == nil, new != nil { return .impact(weight: .light) }
+        return nil
+    }
+
+    static func snap(_ old: TimeRange?, _ new: TimeRange?) -> SensoryFeedback? {
+        guard let old, let new, old != new else { return nil }
+        return .selection
+    }
+
+    static func dropped(_ new: TimelineCanvas.DropFeedback) -> SensoryFeedback {
+        new.overlapsMeeting ? .warning : .impact(weight: .light)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .sensoryFeedback(trigger: pickedUp) { old, new in Self.pickup(old, new) }
+            .sensoryFeedback(trigger: proposed) { old, new in Self.snap(old, new) }
+            .sensoryFeedback(trigger: drop) { _, new in Self.dropped(new) }
+    }
+}
+
+/// The overlap marker: a 16 pt `canvas` disc with a `warning` ring and a bold "!". The disc is why
+/// the pair is `warning` on `canvas` whichever category fill sits underneath, and a shape plus a
+/// glyph means it never relies on colour. It is not `destructive` (reserved for the now-line and
+/// errors) and not in the glyph slot (reserved for the done state). The spoken form is the chip's
+/// value, so this is hidden from VoiceOver.
+private struct OverlapMarker: View {
+    var body: some View {
+        ZStack {
+            Circle().fill(ColorRole.canvas.color)
+            Circle().strokeBorder(ColorRole.warning.color, lineWidth: Stroke.hairline)
+            Image(systemName: "exclamationmark")
+                // Fixed, on purpose: see `Strip.markerDiameter`.
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(ColorRole.warning.color)
+        }
+        .frame(width: TimelineCanvas.Strip.markerDiameter, height: TimelineCanvas.Strip.markerDiameter)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -554,6 +722,12 @@ private struct BlockChip: View {
     /// yet and no done data exists. Only the mark and the title treatment change, never the
     /// fill, border or spine (spec 7.1), so a done block cannot drift toward a meeting.
     var isDone: Bool = false
+    /// What the time line and the spoken value show: the live proposed range while dragging.
+    var displayRange: TimeRange
+    /// The blocking meetings this block overlaps, for the spoken value.
+    var overlaps: [OverlapCopy.Meeting] = []
+    /// Reserve the 28 pt trailing strip for the grabber and the marker (see `TimelineCanvas.Strip`).
+    var reservesStrip = false
 
     @Environment(\.categoryCatalog) private var catalog
 
@@ -569,7 +743,8 @@ private struct BlockChip: View {
             content
         }
         .padding(.vertical, density.verticalInset)
-        .padding(.horizontal, Spacing.xs)
+        .padding(.leading, Spacing.xs)
+        .padding(.trailing, reservesStrip ? TimelineCanvas.Strip.width : Spacing.xs)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         // Opaque, from the category record. The old spine-at-alpha let the hour rules show through
         // a block and meant the colour depended on what was behind it.
@@ -583,7 +758,8 @@ private struct BlockChip: View {
         .dynamicTypeSize(...density.maxTypeSize)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(block.title), \(style.title)\(isDone ? ", done" : "")")
-        .accessibilityValue(timeRangeText(block.range))
+        // The marker's spoken form: the time, then what it overlaps.
+        .accessibilityValue(timeRangeText(displayRange) + OverlapCopy.spokenSuffix(overlaps))
     }
 
     @ViewBuilder
@@ -616,7 +792,7 @@ private struct BlockChip: View {
     }
 
     private var time: some View {
-        Text(timeRangeText(block.range))
+        Text(timeRangeText(displayRange))
             .typeRole(.micro)
             .foregroundStyle(ColorRole.onFillSecondary.color)
     }

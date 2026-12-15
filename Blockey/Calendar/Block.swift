@@ -131,8 +131,15 @@ struct DayContents: Equatable, Sendable {
     /// single "Holiday" entry would consume the entire day and leave no gaps.
     var allDay: [Block] = []
 
+    /// The fixed events that take time: what a manual edit is warned about (the overlap marker,
+    /// the sheet's notice, the drop haptic) and what `busy` is built from. Today that is every
+    /// drawn fixed event. A1 (an event that is shown but does not block time) redefines this one
+    /// property and nothing else moves. Drawing and the meetings-only empty state keep reading
+    /// `fixed`, because they are about what the user sees, not about what blocks time.
+    var blockingFixed: [Block] { fixed }
+
     /// What the gap finder must plan around.
-    var busy: [TimeRange] { (blocks + fixed).map(\.range) }
+    var busy: [TimeRange] { (blocks + blockingFixed).map(\.range) }
 
     var isEmpty: Bool { blocks.isEmpty && fixed.isEmpty && allDay.isEmpty }
 }

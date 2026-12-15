@@ -190,4 +190,21 @@ struct DesignTokenContrastTests {
             #expect(r >= 4.5, "\(swatch.name) chip text \(dark ? "dark" : "light"): \(r)")
         }
     }
+    // MARK: E5a (#15): the overlap marker
+
+    /// The marker is a `canvas` disc with a `warning` ring and a `warning` "!", so the one pair is
+    /// `warning` on `canvas`, whichever category fill the chip underneath has (the disc is why).
+    /// Both colours are resolved from the real `UIColor`s the views use, per appearance, not
+    /// typed from the doc. The floor is 4.5 (the "!" is a 10 pt glyph, so text, not 3:1 non-text).
+    /// The band pins the measured ratio, 5.12 light and 9.54 dark: the timeline spec's hand
+    /// figure of "about 9:1" for dark was a slip (design-tokens section 5 says 9.5, which is right).
+    @Test(arguments: [false, true])
+    func overlapMarkerPairClearsItsFloor(dark: Bool) {
+        let fg = Self.resolved(ColorRole.warning.pair.uiColor, dark: dark, elevated: false)
+        let bg = Self.resolved(ColorRole.canvas.pair.uiColor, dark: dark, elevated: false)
+        let r = M.contrastRatio(fg, bg)
+        #expect(r >= 4.5, "overlap marker \(dark ? "dark" : "light"): \(r)")
+        let expected = dark ? 9.54 : 5.12
+        #expect(abs(r - expected) < 0.05, "overlap marker \(dark ? "dark" : "light") moved: \(r), pinned \(expected)")
+    }
 }

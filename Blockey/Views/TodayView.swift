@@ -54,6 +54,12 @@ struct TodayView: View {
     @State private var newBlockRequest: NewBlockRequest?
     /// Bumped when a tap on free time opens the sheet, to fire the light haptic the drag uses.
     @State private var tapFeedback = 0
+    /// The outcome haptic for place, Add my Workday, Place all and a sheet Save that overlaps.
+    /// Bumped by the actions themselves, never by a background `reload()`.
+    @State private var planFeedback = PlanFeedback()
+    /// Set by the block sheet's Save when the saved range overlaps a meeting, fired once the sheet
+    /// has gone, so the buzz is not spent under a sheet that is still animating out.
+    @State private var savedOverlappingMeeting = false
 
     private let clock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
     private var calendar: Calendar { .current }
@@ -291,6 +297,7 @@ struct TodayView: View {
                                   // The starter card's job ("add it with one tap") is done.
                                   hasSeenStarterNote = true
                                   pendingBanner = stampBanner(result)
+                                  planFeedback.fire(PlanFeedback.kind(isWarning: stampBanner(result).isWarning))
                                   // `sheet` is still `.plan` here, which is the sheet that just
                                   // wrote, so it does not count as "another sheet".
                                   opensInboxAfterPlanSheet = shouldOpenInbox(after: result)
@@ -301,16 +308,21 @@ struct TodayView: View {
                 }
             }
         }
-        .sheet(item: $selectedBlock) { block in
+        .sheet(item: $selectedBlock, onDismiss: {
+            if savedOverlappingMeeting {
+                savedOverlappingMeeting = false
+                planFeedback.fire(.warning)
+            }
+        }) { block in
             BlockDetailSheet(
                 block: block,
-                onSave: { title, range, category in
-                    perform { try calendars.update(block, title: title, range: range, categorySlug: category) }
-                },
+                blockingFixed: contents.blockingFixed,
+                calendar: calendar,
+                onSave: { title, range, category in saveBlock(block, title: title, range: range, category: category) },
                 onDelete: { perform { try calendars.delete(block) } },
                 onReturnToInbox: { returnToInbox(block) }
             )
-            .presentationDetents([.medium])
+            // Detents live in the sheet (medium and large, large only at accessibility sizes).
             .presentationBackground(ColorRole.canvas.color)
         }
         .sheet(item: $newBlockRequest, onDismiss: showPendingBanner) { request in
@@ -324,6 +336,7 @@ struct TodayView: View {
                           onAdded: newBlockAdded)
         }
         .sensoryFeedback(.impact(weight: .light), trigger: tapFeedback)
+        .sensoryFeedback(trigger: planFeedback) { _, new in new.kind.feedback }
         .confirmationDialog("Clear \(editableBlockCount) block\(editableBlockCount == 1 ? "" : "s")?",
                             isPresented: $isConfirmingClear, titleVisibility: .visible) {
             Button("Clear the day", role: .destructive) { clearDay() }
@@ -653,6 +666,8 @@ struct TodayView: View {
             window: window,
             blocks: contents.blocks,
             fixed: contents.fixed,
+            blockingFixed: contents.blockingFixed,
+            day: selectedDate,
             candidateGaps: candidateGaps,
             // The candidate slots speak for themselves while armed.
             openGaps: armedTask == nil && !isPastDay ? openGaps : [],
@@ -664,6 +679,10 @@ struct TodayView: View {
             onPlace: { place(armedTask, at: $0) },
             onTapFreeTime: tapFreeTime,
             onMove: { block, range in
+                // The gate again, here at the write: a drag or a resize may overlap a meeting but
+                // may not create a midnight crossing.
+                guard !ManualEdit.crossesMidnightByEdit(original: block.range, proposed: range,
+                                                        calendar: calendar) else { return }
                 perform { try calendars.update(block, range: range) }
             }
         )
@@ -1041,13 +1060,31 @@ struct TodayView: View {
         }
     }
 
-    private func perform(_ work: () throws -> Void) {
+    @discardableResult
+    private func perform(_ work: () throws -> Void) -> Bool {
         do {
             try work()
             reload()
+            return true
         } catch {
             show(error.localizedDescription, warning: true)
+            planFeedback.fire(.error)
+            return false
         }
+    }
+
+    /// The block sheet's Save. The same gate as a drag: an edit may overlap a meeting (it buzzes a
+    /// warning once the sheet is gone) but may not create a midnight crossing. An unchanged range
+    /// always passes, so a block that already crosses can still be renamed.
+    private func saveBlock(_ block: Block, title: String, range: TimeRange, category: String?) {
+        guard !ManualEdit.crossesMidnightByEdit(original: block.range, proposed: range, calendar: calendar) else {
+            show(OverlapCopy.pastMidnightRow, warning: true)
+            planFeedback.fire(.error)
+            return
+        }
+        let overlaps = !ManualEdit.conflicts(range, with: contents.blockingFixed, range: \.range).isEmpty
+        let saved = perform { try calendars.update(block, title: title, range: range, categorySlug: category) }
+        if saved, overlaps, range != block.range { savedOverlappingMeeting = true }
     }
 
     private func show(_ text: String, warning: Bool = false, advisory: Bool = false) {
@@ -1184,6 +1221,7 @@ struct TodayView: View {
     private func fillDay() {
         let result = planner.fillDay(inputs: planInputs, openTasks: openTasks)
         reload()
+        planFeedback.fire(PlanFeedback.kind(isWarning: result.message.isWarning))
         withAnimation {
             banner = PlanBanner(result.message, undo: result.undo)
         }
@@ -1196,8 +1234,10 @@ struct TodayView: View {
             disarm()
             reload()
             showPlan(result.message)
+            planFeedback.fire(PlanFeedback.kind(isWarning: result.message.isWarning))
         } catch {
             show(error.localizedDescription, warning: true)
+            planFeedback.fire(.error)
         }
     }
 
@@ -1256,7 +1296,9 @@ struct TodayView: View {
                 case .written(let result):
                     reload()
                     hasSeenStarterNote = true
-                    withAnimation { banner = stampBanner(result) }
+                    let written = stampBanner(result)
+                    planFeedback.fire(PlanFeedback.kind(isWarning: written.isWarning))
+                    withAnimation { banner = written }
                     if shouldOpenInbox(after: result) { openInboxAfterStamp() }
                     return
                 case .stale(let fresh):
@@ -1266,6 +1308,7 @@ struct TodayView: View {
                 }
             } catch {
                 show(error.localizedDescription, warning: true)
+                planFeedback.fire(.error)
                 return
             }
         }

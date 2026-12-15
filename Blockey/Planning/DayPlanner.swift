@@ -477,7 +477,7 @@ struct DayPlanner {
         StampPreview.make(items: template?.items ?? [],
                           on: inputs.date,
                           mode: mode,
-                          fixed: contents.fixed.map(\.range),
+                          fixed: contents.blockingFixed.map(\.range),
                           ownEditable: contents.blocks.filter(\.isEditable).map(\.range),
                           ownLocked: contents.blocks.filter { !$0.isEditable }.map(\.range),
                           window: inputs.window,
@@ -816,7 +816,7 @@ struct DayPlanner {
         }
         // Fixed events always win, including ones that arrived after the clear.
         let split = RestoreFilter.split(restorable.map(\.block.range),
-                                        avoiding: fresh.fixed.map(\.range))
+                                        avoiding: fresh.blockingFixed.map(\.range))
         outcome.notRestoredFixedConflict = split.blocked.map { restorable[$0].block }
 
         var drafts: [UndoDraft] = []

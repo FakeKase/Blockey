@@ -237,6 +237,14 @@ enum DemoScenario {
         ProcessInfo.processInfo.arguments.contains("-blockeyNoMeetings")
     }
 
+    /// `-blockeyOverlap` adds a 60 minute block over the seeded "Sprint planning", so the overlap
+    /// marker and the sheet's overlap row can be screenshotted. `-blockeySheetMinutes N` opens a
+    /// block's sheet already edited to N minutes, which is how the past-midnight error is shown.
+    static var wantsOverlap: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeyOverlap")
+    }
+    static var sheetMinutes: Int? { value(after: "-blockeySheetMinutes").flatMap(Int.init) }
+
     /// `-blockeyHoldBanner` stops the banner timer, so a screenshot can catch it.
     static var holdsBanner: Bool {
         ProcessInfo.processInfo.arguments.contains("-blockeyHoldBanner")
@@ -427,6 +435,15 @@ enum DemoScenario {
                                                                 duration: TimeInterval(minutes * 60)),
                                                categorySlug: category.rawValue)
             }
+        }
+
+        if wantsOverlap {
+            // Over the demo "Sprint planning" (16:00 to 16:45), starting half an hour early. Afternoon,
+            // because that is where the canvas rests in the simulator.
+            let start = DaySchedule.timeOfDay(15 * 60 + 30, on: date)
+            _ = try? calendars.createBlock(title: "Notes",
+                                           range: TimeRange(start: start, duration: 3600),
+                                           categorySlug: BlockCategory.deepWork.rawValue)
         }
 
         if wantsCustomCategories || wantsManyCategories {

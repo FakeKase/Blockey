@@ -55,8 +55,11 @@ struct ComposerDraft: Equatable {
     /// The length when it is not a preset, which is what the Custom chip shows. Nil on a preset,
     /// so a custom 60 never makes a second chip next to "1h". Nil at zero too: a slot with no
     /// free time leaves `minutes` at 0, and the chip must not read "0m" selected.
-    var customMinutes: Int? {
-        minutes <= 0 || Self.presetDurations.contains(minutes) ? nil : minutes
+    var customMinutes: Int? { Self.customLength(minutes) }
+
+    /// The same rule for any length, so the length chips in the block sheet agree with the composer.
+    static func customLength(_ minutes: Int) -> Int? {
+        minutes <= 0 || presetDurations.contains(minutes) ? nil : minutes
     }
 
     /// The Custom picker's Done. Equal to a preset selects that preset; anything else is kept as

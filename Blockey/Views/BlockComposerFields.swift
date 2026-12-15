@@ -64,7 +64,6 @@ struct BlockComposerFields: View {
     @State private var isChoosingCategory = false
     @State private var adoption: AdoptionOutcome?
     @State private var newCategory: CategoryEditorRequest?
-    @State private var isChoosingLength = false
 
     private var draftTitle: Binding<String> {
         Binding(get: { draft.title }, set: { draft.title = $0 })
@@ -80,11 +79,6 @@ struct BlockComposerFields: View {
             NavigationStack {
                 CategoryChoiceList(current: draft.category, onSelect: { draft.category = $0 },
                                    showsCancel: true, outcome: $adoption)
-            }
-        }
-        .sheet(isPresented: $isChoosingLength) {
-            CustomLengthPicker(current: draft.minutes, availableMinutes: availableMinutes) { minutes in
-                if let onCustomLengthChosen { onCustomLengthChosen(minutes) } else { draft.select(customMinutes: minutes) }
             }
         }
         // The New chip. The new category becomes the draft's, and the row scrolls to it.
@@ -160,10 +154,7 @@ struct BlockComposerFields: View {
         let layout = CategoryChoiceLayout(catalog: catalog, current: draft.category)
         if ComposerCategoryRow.isCollapsed(unarchivedCount: layout.rows.count,
                                            isAccessibilitySize: typeSize.isAccessibilitySize) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: Spacing.xs) { durationChips }
-                    .padding(.horizontal, 1)
-            }
+            lengthRow
             collapsedCategoryLine(layout)
         } else {
             // Length and category are separate rows (owner request): two different decisions on
@@ -171,10 +162,7 @@ struct BlockComposerFields: View {
             // scroll away. Each row has its own small heading.
             VStack(alignment: .leading, spacing: Spacing.xs) {
                 Text("Length").typeRole(.supporting)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: Spacing.xs) { durationChips }
-                        .padding(.horizontal, 1)
-                }
+                lengthRow
                 Text("Category").typeRole(.supporting)
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -208,29 +196,19 @@ struct BlockComposerFields: View {
         }
     }
 
-    /// The presets, then Custom. A length that is not a preset (a remembered 50, a cut 35, a
-    /// picked 3h 10m) is shown on the Custom chip rather than as a chip of its own, so there is one
-    /// place to see it and one place to change it.
-    @ViewBuilder
-    private var durationChips: some View {
-        ForEach(ComposerDraft.presetDurations, id: \.self) { minutes in
-            let fits = availableMinutes.map { minutes <= $0 } ?? true
-            chip(label: SuggestionChipText.duration(minutes),
-                 selected: draft.minutes == minutes,
-                 isDisabled: !fits) { draft.select(minutes: minutes) }
-        }
-        customChip
-    }
-
-    private var customChip: some View {
-        let custom = draft.customMinutes
-        // Nothing fits (under 5 free minutes): off, like a preset that is too long.
-        let hasRoom = !CustomLength.options(availableMinutes: availableMinutes).isEmpty
-        return chip(label: custom.map(CustomLength.label) ?? "Custom",
-                    selected: custom != nil,
-                    isDisabled: !hasRoom,
-                    spokenLabel: custom.map { "Custom length, \(SpokenDuration.text(minutes: $0))" } ?? "Custom length",
-                    hint: "Opens the length picker") { isChoosingLength = true }
+    /// The presets, then Custom, in the shared row. A length that is not a preset (a remembered 50,
+    /// a cut 35, a picked 3h 10m) is shown on the Custom chip rather than as a chip of its own, so
+    /// there is one place to see it and one place to change it. The binding goes through
+    /// `draft.select(minutes:)`, so a one-off extra length goes away when a preset is chosen.
+    private var lengthRow: some View {
+        LengthChipRow(
+            minutes: Binding(get: { draft.minutes }, set: { draft.select(minutes: $0) }),
+            maxMinutes: availableMinutes,
+            disabledHint: "Not enough free time",
+            minHeight: lengthChipMinHeight,
+            onCustomChosen: { chosen in
+                if let onCustomLengthChosen { onCustomLengthChosen(chosen) } else { draft.select(customMinutes: chosen) }
+            })
     }
 
     /// The collapsed chip on its own line, fully visible: it is not inside the horizontal scroll
@@ -414,45 +392,5 @@ struct BlockComposerFields: View {
         suggestions.suppress(forText: draft.title)
         titleFocus.wrappedValue = true
         onSuggestionApplied(suggestion)
-    }
-
-    /// A length chip. Selected is `controlFill` with an ink ring and a check mark (design-tokens 4.4:
-    /// ring plus check, colour never the only channel); unselected is `controlFill` alone. Text is
-    /// `inkPrimary` either way, so no tint is ever the text colour.
-    private func chip(label: String, selected: Bool,
-                      isDisabled: Bool = false, spokenLabel: String? = nil, hint: String? = nil,
-                      action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: Spacing.xxs) {
-                if selected { Image(systemName: "checkmark").font(.caption2.weight(.bold)).accessibilityHidden(true) }
-                Text(label)
-            }
-                .typeRole(.label)
-                .foregroundStyle(ColorRole.inkPrimary.color)
-                .padding(.horizontal, Spacing.sm)
-                .padding(.vertical, Spacing.xs)
-                .background(ColorRole.controlFill.color, in: Capsule())
-                .overlay(Capsule().strokeBorder(selected ? ColorRole.inkPrimary.color : .clear, lineWidth: Stroke.selection))
-                // Nil, never 0: `.frame(minHeight: 0)` makes the chip's height flexible down to
-                // nothing, and inside a horizontal ScrollView under the inbox's greedy List the
-                // whole Length row collapsed to zero height (the heading showed, the chips did not).
-                .frame(minHeight: lengthChipMinHeight > 0 ? lengthChipMinHeight : nil)
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .disabled(isDisabled)
-        // Same 30 percent as the disabled primary button (design-tokens 4.4).
-        .opacity(isDisabled ? 0.3 : 1)
-        .accessibilityHint(isDisabled ? "Not enough free time" : (hint ?? ""))
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-        .modifier(OptionalSpokenLabel(label: spokenLabel))
-    }
-
-    /// A spoken label only where the drawn one would be read badly (`3h 10m`).
-    private struct OptionalSpokenLabel: ViewModifier {
-        let label: String?
-        func body(content: Content) -> some View {
-            if let label { content.accessibilityLabel(label) } else { content }
-        }
     }
 }
