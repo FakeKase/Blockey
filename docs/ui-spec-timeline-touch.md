@@ -496,3 +496,201 @@ Tests first for everything in `Scheduling/`. Swift Testing. Build dates with `Ca
 10. Haptics: place a task, Add my Workday, Place all, drag across snaps. Confirm each is felt and distinguishable.
 
 Related: `docs/ui-spec-chip-anatomy.md` (chip anatomy, glyph slot reserved for A3a), `docs/ui-spec-today-chrome.md` (header, banner), `docs/design-tokens.md` (type, spacing, `warning`, `canvas`).
+
+## Architect review
+
+Reviewed 2026-12-15 against `sprint-2` at `d3fb3e7`, by reading and grepping the code, not by running it. Read: `CLAUDE.md`, ADR 001, 007, 008, 009, `docs/sprint-2-plan.md` sections 2, 3 and 5 (E4, E5, A1, A2, A3), and this spec.
+
+**Verdict: approved to build, as two stories (R5), with the corrections in R0 and the deviations listed in R7.** The spec's mechanisms exist as it describes, apart from the points in R0. The one overlap policy fits the owner's decisions. The day swipe needs a one-hour spike on the phone before it is built.
+
+### R0. What the code says that the spec gets wrong or leaves out
+
+Verified against the source. The engineer should treat these as corrections to the sections named.
+
+1. **A block that crosses midnight does not "save and then vanish" (7.1 rule 2).** `CalendarService.contents(for:)` fetches with `predicateForEvents(withStart: startOfDay, end: nextStartOfDay)`, which returns every event that *intersects* the day. Known gap 3 (a multi-day timed event fills the whole day) is the in-repo proof. So a block from 22:00 to 01:00:
+   - shows on **both** days. `visibleRange` takes the busy maximum, so day one's timeline stretches to 01:00 and day two's starts at 22:00 the day before;
+   - counts as busy on both days;
+   - is deleted by **Clear on either day** (`deleteAllBlocks(on:)` uses the same intersecting predicate). If it came from a task, that task goes back to the inbox from a day the user may not think it belongs to;
+   - is excluded from A3b rollover on the second day (ADR 008 section 3: "A block that crosses midnight into today does not roll").
+
+   Only a block moved **wholly** off the day vanishes. That is the case the existing `moveGesture` comment describes, and it can happen today when `visible.start` is before midnight. Blocking a midnight crossing is still right, but for these reasons: one block belongs to one day for Clear, for template-from-day (E9), for A1's per-day coverage and for rollover. The rule stays, with a corrected reason. Owner question 1 asks whether to keep it.
+2. **A block that already crosses midnight would get stuck.** Such blocks exist: Calendar.app can make one, and today's drag and sheet can too. With the spec as written, the block would be clamped into the day the moment it is picked up (`dayBounds` does not contain it). In the sheet, its current length would exceed `maxMinutes`, so Save would be disabled and the user could not even rename it. The rule has to be "**an edit may not create a midnight crossing**", not "no block may cross":
+   - drag and resize are not offered on a block whose stored range is not inside the selected day. It behaves like region U for those two gestures, and tap still opens the sheet;
+   - the sheet disables Save for a midnight crossing only when the proposed range **differs** from the stored one. An unchanged range always saves, so title and category edits always work.
+3. **The `maxMinutes` test numbers in section 10 are wrong.** US daylight saving in 2027 changes at 02:00 on 14 March and 7 November, so from 10:00 both days have 14 hours (840 minutes) left to midnight, not 780 or 900. The 780 case also contradicts the spec's own 480 cap. With a 480 cap and changes at 02:00, the daylight-saving change can never move a capped result, so the test as framed proves nothing. Fix: split the function (R1). Test the uncapped part from 00:00: 1380 minutes on 2027-03-14 New York, 1500 on 2027-11-07, and the same pair for London on 2027-03-28 and 2027-10-31. Test the capped part on an ordinary day: 22:00 gives 120, 16:00 gives 480, 16:03 gives 475, 23:58 gives 0.
+4. **A crash in the sheet as written.** `Stepper(..., in: 5...maxMinutes)` traps at runtime when `maxMinutes` is below 5. `5...0` is an invalid `ClosedRange`, and 23:58 gives 0. Use `5...max(5, maxMinutes)` and let the notice row and the disabled Save carry the error. Add a test that nothing in the sheet builds a range from an unguarded `maxMinutes`, or keep the guard in the one helper the sheet calls.
+5. **The scroll rule depends on the `.id`.** Today the canvas scrolls on a day change only *by accident*, through `.onChange(of: visible)`. Removing that modifier without keying the canvas by `.id(startOfDay)` breaks "scrolls to now on date change" for the chevrons, Today, Tomorrow and Try tomorrow, not only for the swipe. The `.id` and the removal must land in the same commit (R5 keeps them in one story).
+6. **Hour rollover already moves the content, early in the morning.** `visibleRange` on today takes `min(window.start, now)` floored to the hour. Before the window opens (default 07:00, `SettingsKey.defaultDayStart`), `visible.start` moves one hour *later* at every rollover. Rows disappear from the top and the content jumps up 64 pt each hour. So `compensation` (4.4) is not polish. Without it the acceptance line "when `visible` changes (the hour rolls over), it does not scroll" is false between midnight and 07:00. Keep it in the minimum, and add the "moves later" case to its tests.
+7. **The empty-day card blocks the swipe.** `TodayView.emptyDayCard` is an `.overlay` on the timeline with an opaque material background. On an empty day, which is exactly when a user swipes to tomorrow, a swipe that starts on the card reaches nothing. Attach the same day-swipe recogniser to the card's container.
+8. **Do not make meeting chips non-hit-testable as a shortcut.** It is tempting to give `FixedEventChip` `allowsHitTesting(false)` so that `tapLayer` gets the swipe with one recogniser fewer. But a tap on a meeting would then reach `FreeTimeTap.route`, and `DaySchedule.resolveTap` checks the window and `passed` *before* busy. A tap on a meeting outside the window or earlier today would then show a hint banner. Attach the recogniser to the chips, as the spec says.
+9. **`selectedDate` has four writers**: the initial `Date()`, the demo day offset (`.task`, which calls `reload()` itself straight after), `shiftDay` and `goToToday`. Once `changeDay` reloads, every writer reloads, so **remove `.onChange(of: selectedDate)`** rather than guarding a double fetch. Normalising `selectedDate` to the start of the day is safe: every reader (`isPastDay`, `plannableWindow`, `contents`, `deleteAllBlocks`, `UndoBatch.day` via `applyUndo`, `existingTokenIDs`) already takes `startOfDay` itself.
+10. **`LengthChipRow(minutes: Binding<Int>)` must keep the composer's behaviour.** The composer's chips call `draft.select(minutes:)` and read `draft.customMinutes`, not a plain integer. When the composer adopts the row, it passes `Binding(get: { draft.minutes }, set: { draft.select(minutes: $0) })`. The custom label then derives from "not a preset", which is what `customMinutes` does. QA re-runs the composer's chip cases.
+
+Confirmed as the spec states: no day swipe exists. `onMove` carries both move and resize, and there is no `onResize`. Neither has a busy check or a midnight check, and neither does the sheet's `calendars.update`. The resize capsule is 26 x 3 with a hit shape inset by minus 10, `DragGesture(minimumDistance: 4)`, floor of one snap step. The pickup haptic fires twice. The sheet is `[.medium]` with a 5 to 480 stepper. `CustomLength.maximum` rounds down to free time. The deployment target is 18.0 in all four build configurations.
+
+### R1. Layering and signatures
+
+`Scheduling/` holds time arithmetic only. Pure rules about points and gestures go in `Views/` as Foundation-only enums with tests, as `FreeTimeTap` (`Views/TodayFirstRules.swift`) and `TimelineCanvas.pillCoversLabel` already do. Nothing below imports SwiftUI, EventKit or SwiftData.
+
+| Spec | Decision |
+|---|---|
+| `Scheduling/DaySwipe.resolve(dx:dy:velocityX:isRightToLeft:)` | **Move to `Views/DaySwipe.swift`.** It is thresholds in points, not time. It stays pure and tested. The recogniser lives beside it. |
+| `Scheduling/DaySwipe.targetDate(from:by:calendar:)` | **Becomes `DaySchedule.day(offsetBy delta: Int, from date: Date, calendar: Calendar) -> Date`** in `Scheduling/DaySchedule.swift`, next to `isPastDay` and `plannableWindow`. It returns the start of the target day and returns `startOfDay(date)` if the calendar gives nil. The tests are as in section 10. |
+| `ManualEdit` | **`Scheduling/ManualEdit.swift`, as proposed**, with the changes below. |
+| `TimelineScroll.anchorTime` | **`Scheduling/TimelineScroll.swift`**, but as `anchorTime(day: Date, now: Date, window: TimeRange, visible: TimeRange, firstItemStart: Date?, calendar: Calendar) -> Date`. "Today" is derived from `now` and the calendar, as `plannableWindow` does, so there is no `isToday` argument that could disagree with the pinned demo clock. `firstItemStart` is clamped to the start of `day`, so a block from the night before does not open the day at 22:00 yesterday. The "notice showing, go to the top" case stays in the view: it is about layout, not time. The result is clamped into `visible`. |
+| `TimelineScroll.compensation(oldStart:newStart:hourHeight:)` | Same file, but `pointsPerHour: Double` in and `Double` out, with no `CGFloat`. E4 makes `hourHeight` a scaled metric, so the scale is always passed in, never a constant. |
+| `PlanFeedback` | **View layer, `Views/`.** It exists to feed `.sensoryFeedback`. A plain `Kind` enum (`success`, `warning`, `error`), with the mapping to `SensoryFeedback` in a `Views/` extension. The kind comes from `PlanMessage.isWarning` and the error path, as the spec says. |
+
+`ManualEdit` signatures, all pure, all taking a `Calendar`, translations in seconds (the view converts points to seconds with its own `hourHeight`):
+
+```swift
+enum ManualEdit {
+    static let minimumResizableDuration: TimeInterval = 30 * 60
+    static let sheetCeilingMinutes = CustomLength.inboxMaximum            // 480, one number
+    static func dayBounds(day: Date, visible: TimeRange, calendar: Calendar) -> TimeRange?
+    static func isInsideDay(_ range: TimeRange, day: Date, calendar: Calendar) -> Bool   // gates drag and resize
+    static func snappedMove(original: TimeRange, translation: TimeInterval, snapMinutes: Int,
+                            bounds: TimeRange, calendar: Calendar) -> TimeRange
+    static func snappedResize(original: TimeRange, translation: TimeInterval, snapMinutes: Int,
+                              bounds: TimeRange, calendar: Calendar) -> TimeRange
+    static func canResize(duration: TimeInterval) -> Bool
+    static func roomToMidnight(start: Date, calendar: Calendar) -> Int    // whole minutes, uncapped
+    static func maxMinutes(start: Date, calendar: Calendar) -> Int        // min(480, room) rounded down to 5; may be 0
+    static func crossesMidnightByEdit(original: TimeRange, proposed: TimeRange, calendar: Calendar) -> Bool
+    static func conflicts<T>(_ range: TimeRange, with items: [T], range: (T) -> TimeRange) -> [T]
+}
+```
+
+`dayBounds` is optional because `TimeRange.clamped(to:)` is. It is non-nil on every real day, and nil means "no edit". `crossesMidnightByEdit` is false when `proposed == original`, which is R0.2 in one function. `conflicts` uses `TimeRange.overlaps`, which is half-open: touching is not a conflict, the same predicate `RestoreFilter.split` uses. It keeps `conflicts` in `ManualEdit`, not beside `DaySchedule.gaps`. Automatic placement never asks "which meetings does this overlap"; only manual edits do.
+
+**Tests first, in this order:** `ManualEdit`, which is the policy, so everything in R0.2 to R0.4 plus section 10's cases with the corrected numbers. Add the half-open boundary: a range ending exactly at the next start of day is inside the day, so 23:00 for 60 minutes is allowed, `crossesMidnightByEdit` is false, and `maxMinutes` at 23:00 is 60. Then `DaySchedule.day(offsetBy:)`, including the Buddhist-calendar instance. Then `TimelineScroll`, including "moves later" from R0.6. Then `DaySwipe.resolve` in `Views/`. Build dates with an explicit `Calendar` and time zone, never `Date(timeIntervalSince1970:)` by hand.
+
+### R2. The one overlap policy against the existing rules
+
+- **"Fixed events always win" is untouched.** It governs stamp, Fill day, Place all, the armed slots and the free-time tap. All of them go through `DaySchedule.gaps`, `resolveTap` or `firstFreeSlot` over `contents.busy`, and E5 changes none of them. A manual overlap makes a meeting and a block share time. `busy` merges them, so automatic placement still avoids both. No collision.
+- **`BlockWriting` needs no change.** `update` is deliberately not in the protocol (ADR 007, "`update`, only when a `Planning/` caller needs it"), and a manual edit is a single-store change the views may make directly. E5 adds no `Planning/` caller. **No midnight guard in `CalendarService.update`** (the spec's question in section 9). The adapter has no `Calendar` argument, the rule is a scheduling rule, and Calendar.app can create a crossing block whatever Blockey does. `ManualEdit` is the one gate. All four inputs (drag, resize, sheet, and E4's VoiceOver actions) must call it, and QA greps for any `calendars.update(` that does not.
+- **Drag preserves the done marker.** `update(_:range:)` touches the URL only when a category slug is passed, so `d=1` and `r=1` (ADR 008) survive a move or resize. The overlap marker sits in the trailing strip and A3a's done state sits in the leading glyph slot, so they do not compete.
+- **One real collision, accepted for sprint 2: Undo of Start over.** `DayPlanner` passes cleared blocks through `RestoreFilter.split` against the fresh fixed ranges, under ADR 007's "fixed events always win, including new ones". A block the user *deliberately* put over a meeting, then cleared by Start over, is therefore not restored by Undo. It is kept in the inbox, so no work is lost and ADR 007's governing rule holds. But the message says "a meeting is there now", which misleads: the meeting was there before the clear too. Fixing it needs the clear-time fixed ranges in the `UndoRecord`, so that only *new* meetings block a restore. That is a `Planning/` change with tests and is out of E5. File it as a follow-up issue; it is not a blocker.
+- **A1's per-day coverage rule** stays compatible through the seam in R3: a fully covered day turns the event into a banner, and banners never mark anything.
+
+### R3. The derived marker and the A1 seam
+
+**Do not feed the marker `contents.fixed`, which is what is drawn. Feed it what blocks time.** The plan says A1 adds a "show but don't block time" state. After A1, such events are drawn as meetings but must not mark a block or appear in the sheet's notice. A1 may also take events marked Free, or a fully covered day, out of busy.
+
+The seam, added in E5 (owner `backend-engineer`, two lines in `Calendar/Block.swift`):
+
+```swift
+struct DayContents {
+    /// Fixed events that take time: what manual edits are warned about and what busy is built from.
+    /// Today, every drawn fixed event. A1 redefines this one property and nothing else moves.
+    var blockingFixed: [Block] { fixed }
+    var busy: [TimeRange] { (blocks + blockingFixed).map(\.range) }
+}
+```
+
+The marker, the sheet's notice row, the drop haptic and E4's spoken suffix all read `contents.blockingFixed`. In 6.7 the sheet receives that list, not `contents.fixed`.
+
+For "A1 changes one property" to be true, every reader of `.fixed` has to be on the right side of the seam. The grep, on 2026-12-15, found these readers:
+
+| Reader | Reads after E5 |
+|---|---|
+| `TodayView` passing `fixed:` to `TimelineCanvas`, and so `TimelineLayout.columns` and the meeting chips | `fixed`: drawing |
+| `TodayView` meetings-only empty-state check (`contents.blocks.isEmpty, !contents.fixed.isEmpty`) | `fixed`: what the user sees |
+| `DayContents.busy` | `blockingFixed` |
+| `DayPlanner` stamp preview (`StampPreview.make(fixed: contents.fixed...)`) | `blockingFixed` |
+| `DayPlanner` Start-over Undo (`RestoreFilter.split(..., avoiding: fresh.fixed...)`) | `blockingFixed` |
+| The new marker, sheet notice, drop haptic, E4 suffix | `blockingFixed` |
+
+`blockingFixed == fixed` today, so moving the two `DayPlanner` readers changes no behaviour and no test. It goes in R8 step 1. A1 then changes `blockingFixed` (and where a fully covered event is filed) and E5 needs no rework. Until A1 lands, a multi-day timed event marks every block on a day it covers, and the sheet names it. That is the current gap 3 made visible, and it is expected. QA notes it in the state matrix instead of filing it.
+
+The marker needs no clipping. It compares a block with the events from the same day's fetch, using their raw ranges.
+
+**Cost:** compute once per body pass as `[Block.ID: [Block]]`, `ManualEdit.conflicts` per block against `blockingFixed`. That is blocks times meetings, tens times tens, cheaper than the `TimelineLayout.columns` pass already done on every render. While dragging, recompute only the dragged block's proposed range. Nothing is cached in state and nothing is stored.
+
+### R4. The day swipe
+
+**Recommendation: build it with `UIGestureRecognizerRepresentable`, as the spec says, but only after a one-hour spike passes on the phone. Do not write the `DragGesture` fallback unless the spike fails, and never ship both behind a flag** (a deviation from the impact table). Dead code in a gesture path is a second thing to keep correct.
+
+Risks, and what answers each:
+
+| Risk | Assessment |
+|---|---|
+| Recogniser against the `ScrollView` pan | The main unknown. Two pans in one hierarchy: whichever begins first wins. A delegate refusing to begin on a vertical start is the standard UIKit pattern for swipe-in-a-list, but SwiftUI's `ScrollView` is not ours to configure. Escape hatch inside UIKit: `gestureRecognizer(_:shouldRecognizeSimultaneouslyWith:)` returning true for the scroll pan. The cost is a few points of vertical drift during a swipe, which the 2:1 release test already tolerates. |
+| Block drag | Separated by structure: chips sit above `tapLayer`, so a touch on an editable chip never reaches the recogniser. Uneditable (U) and meeting chips get their own attachment. Verified in the code: meeting chips have no gesture but an opaque fill, so they absorb touches (R0.8). |
+| Armed-slot layer | Slots already have `.gesture(SpatialTapGesture)`. Attach the recogniser through the representable `.gesture(_:)` overload. Tap and pan are exclusive by movement, so they should not contend. The spike checks this once. |
+| Empty-day card | Blocks the swipe today (R0.7). Attach there too. |
+| VoiceOver | No conflict: VoiceOver takes one-finger swipes for itself. The chevrons are the guaranteed route and already in reading order. The adjustable header is the better route but is cuttable (R5). **Cut the three-finger `accessibilityScrollAction` now.** It is unverified, it competes with the inner scroll view, and two routes already exist. |
+| Transition | Old and new canvases need a common container for both transitions to run. Keep `.overlay { emptyDayCard }` outside the keyed view, or it slides too. |
+| `DragGesture` fallback | Weaker on iOS 18: a plain `.gesture(DragGesture())` inside a `ScrollView` competes with scrolling, so the fallback must be `.simultaneousGesture`. That accepts some scroll during a swipe. `DragGesture.Value.velocity` (iOS 17 and later) replaces the spec's `predictedEndTranslation` arithmetic. Confirm at compile time. |
+
+**The spike (step 1 of E5b, about 1 h of `frontend-engineer`, 10 min of owner time).** On a throwaway branch, add the recogniser to `tapLayer` and to meeting chips only, calling the existing `shiftDay`. Build to the phone. The owner tries:
+1. a horizontal swipe on free time and on a meeting, which should change the day;
+2. a slow vertical and a diagonal thumb scroll from free time, which should scroll and never change the day;
+3. a long press and drag on a block, which should move it;
+4. a sideways swipe starting on a block, which should do nothing;
+5. a tap on free time, which should still open New block.
+
+All five pass: build E5b as specified. 2 or 5 fail: try `shouldRecognizeSimultaneouslyWith`. Still failing: the `.simultaneousGesture` `DragGesture` with the same layers and `DaySwipe.resolve`.
+
+Agents cannot drive touches in the simulator. The owner can run a first pass in Simulator.app with a trackpad, but arbitration timing differs from a thumb, so the phone is the gate. The spike branch is deleted afterwards.
+
+### R5. Scope: L, split into two stories
+
+I agree with the designer: this is L, not M. Split it along the line of device risk. Each story has a full acceptance of its own and can merge alone.
+
+**E5a. Edit a block** (M, about 1.5 owner h: phone check, then merge). The logic and the layouts can be checked by tests and screenshots. Drag, resize, the 44 pt zone and the haptics need the owner's thumb.
+- Must: `ManualEdit` with tests (R1), the `blockingFixed` seam (R3), and the midnight rule on drag, resize and the sheet, including R0.2 and R0.4. The static overlap marker on the chip. The 28 pt trailing strip, the grabber only on editable blocks of 30 minutes or more, and the 44 pt wide zone. `LengthChipRow` in the sheet, the stepper limited to `maxMinutes`, the notice row and the Save rule. Haptics: drag snap, pickup and drop, and `PlanFeedback` for place, Add my Workday and Place all. That covers the acceptance's whole haptics line in one story.
+- Cut first, in order: live proposed time on the chip (2.5); the drop `.warning` variant (keep the light impact); the opacity transitions on the marker, notice row and grabber; overlap copy beyond two forms ("Overlaps Design review." and "Overlaps 3 meetings.").
+
+**E5b. Day flow** (M, about 2.0 owner h: the spike's 10 minutes, the phone gesture pass, merge). It starts with the spike (R4).
+- Must: `DaySchedule.day(offsetBy:)` and `changeDay` (every day change goes through it), the canvas keyed `.id(startOfDay)`, and a Reduce Motion cross-fade. The scroll rule in the same commit as the `.id` (R0.5): remove `.onChange(of: visible)`, add `ScrollPosition` with the 24 pt offset, the `hasLoaded` second pass, and `compensation` (R0.6). Remove `.onChange(of: selectedDate)` (R0.9). The swipe, using the mechanism the spike chose, on `tapLayer`, meeting and U chips, armed slots, the header title block and the empty-day card.
+- Cut first, in order: the three-finger scroll action (cut already); the VoiceOver announcement on chevron paths (E4 can own it); the adjustable header element (the chevrons remain the VoiceOver route, which meets the acceptance); the slide (cross-fade for everyone).
+
+**The minimum that keeps the acceptance honest** is the two "Must" lists. Nothing on them can be cut without making an acceptance line false:
+- the grabber strip ("never overlaps chip text");
+- the chips ("two taps");
+- the midnight rule and the marker ("never clipped silently" and the owner's overlap decision);
+- `compensation` ("does not scroll" when the hour rolls over);
+- the empty-card attachment ("swipe changes the day" on the day it matters most).
+
+**Hours.** Together, about 3.5 owner hours against the plan's 2.5: plus 1.0 h. Week 2 (21 to 27 Dec, 6 h) was planned as E8 2.5 plus E5 2.5. E8 (`7f09039`) and E10 (`a9e86e0`) are already committed on `sprint-2` in week 1. If their owner checks are also done, week 2 holds E5a and E5b at 3.5 plus re-signing, with about 2 h spare. That is my reading of the git log, not a re-plan: I could not see whether the owner's phone checks for E8 and E10 are done. The section 7 tail (E4, E9, A1, A3a) is unchanged by the split if week 2 holds. Order: **E5a first.** It has no device risk, and E4 (next in merge order) builds its VoiceOver move and length actions on `ManualEdit`. Run the E5b spike in parallel with E5a's build, so the mechanism is known before E5b starts.
+
+### R6. The designer's open questions (section 11)
+
+1. **Release-only swipe: decided, ship it.** Finger-tracking paging needs adjacent-day fetches and three canvases, each with its own scroll position. That is an L on its own. Revisit if testers say the swipe feels dead.
+2. **Marker on block-to-block overlap: decided, no.** The owner's rule names fixed events, and blocks already sit in columns.
+3. **No swipe starting on a block: decided, keep it.** It is the acceptance's own failure case. The header and the empty-day card cover a packed day and an empty one. Reopen only on phone evidence.
+4. **Grabber always visible at 30 minutes or more: decided, yes.** A selection model costs a tap and new state, and the strip makes it safe.
+5. **Chips above the stepper, `[.medium, .large]`: decided, yes.**
+6. **"Now" button: decided, no**, not in sprint 2.
+
+None needs the owner. The owner questions are below.
+
+### R7. Deviations from the spec, in one list
+
+- `DaySwipe.resolve` moves to `Views/`. `targetDate` becomes `DaySchedule.day(offsetBy:from:calendar:)`. `anchorTime` loses `isToday` and gains `calendar`. `compensation` works in `Double` (R1).
+- `ManualEdit` gains `isInsideDay`, `roomToMidnight` and `crossesMidnightByEdit`. `dayBounds` returns an optional (R1).
+- The midnight rule is "an edit may not create a crossing". Blocks that already cross midnight are not draggable but remain fully editable in the sheet (R0.2).
+- The sheet and the marker read `contents.blockingFixed`, not `contents.fixed`. `busy`, the stamp preview and the Start-over restore filter move onto it too, with no change in behaviour (R3).
+- The stepper range is guarded against a `maxMinutes` below 5 (R0.4).
+- Section 10's `maxMinutes` daylight-saving expectations are replaced (R0.3).
+- `.onChange(of: selectedDate)` is removed, not guarded (R0.9).
+- The day swipe is also attached to the empty-day card (R0.7).
+- No `DragGesture` fallback behind a flag: spike first, and build only the mechanism that passes (R4). The three-finger VoiceOver action is cut (R4).
+- No midnight guard in `CalendarService.update`, and no change to `BlockWriting` (R2).
+
+### R8. Build order
+
+1. `backend-engineer`, can start now: `Scheduling/ManualEdit.swift` with tests first (R1, with R0.2 to R0.4). `DayContents.blockingFixed`, with `busy`, the stamp preview and the Start-over restore filter moved onto it (R3 table). `scripts/test.sh` green.
+2. `frontend-engineer`, in parallel with step 1: the E5b swipe spike on a throwaway branch (R4). Owner runs the five checks on the phone.
+3. `frontend-engineer`: E5a views. Grabber strip and zone, marker, drag and resize through `ManualEdit`, `LengthChipRow` extraction and sheet, `PlanFeedback` and drag haptics.
+4. `qa-engineer`: E5a. Composer chip regression (R0.10), the sheet at three sizes including the midnight error and a block that already crosses midnight, the grabber in three columns at `accessibility1`, and a grep for any `calendars.update(` that does not go through `ManualEdit`. Owner: phone checklist items 4 to 7 and 10, then merge.
+5. `backend-engineer`: `DaySchedule.day(offsetBy:)` and `Scheduling/TimelineScroll.swift` with tests, then `Views/DaySwipe.resolve` with tests.
+6. `frontend-engineer`: E5b. `changeDay`, `.id`, the scroll rule and the removals in one commit, then the swipe using the mechanism the spike chose.
+7. `qa-engineer`: E5b. Section 4's pinned-now screenshots plus one at `BLOCKEY_NOW=06:30` for R0.6 (reasoned through from the code, since a pinned clock cannot roll over), the past-day open position, and the DST days. Owner: phone checklist items 1 to 3, 8 and 9, then merge.
+8. `architect` or `backend-engineer`, after sprint 2 or when Undo is next touched: the follow-up on Start over Undo and user-chosen overlaps (R2).
+
+### R9. Questions for the owner
+
+1. **Midnight.** Under this design, no edit can make a block run past midnight, so a late study session from 23:00 to 01:00 has to be two blocks. The reason is that a crossing block shows on both days and Clear on either day deletes it. Keep this for sprint 2? Default if no answer: yes.
+2. **The split.** E5 becomes E5a, "Edit a block", and E5b, "Day flow". Owner time goes from 2.5 h to about 3.5 h, which week 2's spare room absorbs if E8 and E10 need no more owner time. Accept? Default: yes.
