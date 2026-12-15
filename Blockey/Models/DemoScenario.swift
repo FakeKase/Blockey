@@ -136,6 +136,16 @@ enum DemoScenario {
         ProcessInfo.processInfo.arguments.contains("-blockeyOvernight")
     }
 
+    /// `-blockeyNoAutoInbox` stops `-blockeyStamp` from opening the inbox the way "Add my Workday"
+    /// now does (Q7), so the banner stays visible on Today. `-blockeyNoTasks` seeds no inbox
+    /// tasks, for the "zero open tasks, the tray must not open" case.
+    static var suppressesAutoInbox: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeyNoAutoInbox")
+    }
+    static var seedsNoTasks: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeyNoTasks")
+    }
+
     /// `-blockeyHoldBanner` stops the banner timer, so a screenshot can catch it.
     static var holdsBanner: Bool {
         ProcessInfo.processInfo.arguments.contains("-blockeyHoldBanner")
@@ -341,7 +351,7 @@ enum DemoScenario {
             TaskItem(title: "Call the accountant", estimatedMinutes: 30, category: .admin, sortIndex: 2),
             TaskItem(title: "Gym", estimatedMinutes: 60, category: .health, sortIndex: 3)
         ]
-        for task in tasks { context.insert(task) }
+        if !seedsNoTasks { for task in tasks { context.insert(task) } }
     }
 }
 #endif

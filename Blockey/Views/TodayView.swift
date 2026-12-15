@@ -37,6 +37,9 @@ struct TodayView: View {
     /// Held while the plan sheet dismisses, then shown, so the sheet's own animation does not
     /// swallow the first moments of a message the user needs to read.
     @State private var pendingBanner: PlanBanner?
+    /// Q7, path B: decided in `PlanSheet.onWritten`, where the result is in hand, and acted on in
+    /// `showPendingBanner()` once the plan sheet is gone (the inbox shares the `sheet` item).
+    @State private var opensInboxAfterPlanSheet = false
     /// The preview the plan sheet opens with.
     @State private var planDraft: StampPreview?
     @State private var now = Date()
@@ -197,8 +200,12 @@ struct TodayView: View {
     /// not answered it, while Workday still exists to be shown. Not on a day that has passed:
     /// it sells "add it to a day", which that day no longer accepts, and it would sit above
     /// "This day has passed."
+    ///
+    /// At accessibility sizes it also stays away while the day is empty: the empty-day card
+    /// explains the same thing and needs the room, and with both up only a sliver of it showed.
     private var showsStarterCard: Bool {
         hasSeededTemplates && !hasSeenStarterNote && armedTask == nil && !isPastDay
+            && !(typeSize.isAccessibilitySize && contents.isEmpty)
             && templates.contains { $0.name == "Workday" }
     }
 
@@ -267,6 +274,9 @@ struct TodayView: View {
                                   // The starter card's job ("add it with one tap") is done.
                                   hasSeenStarterNote = true
                                   pendingBanner = stampBanner(result)
+                                  // `sheet` is still `.plan` here, which is the sheet that just
+                                  // wrote, so it does not count as "another sheet".
+                                  opensInboxAfterPlanSheet = shouldOpenInbox(after: result)
                                   sheet = nil
                               },
                               onEditTemplate: { sheet = .templates },
@@ -385,10 +395,12 @@ struct TodayView: View {
         let isActive: Bool = { if case .active = badge { return true } else { return false } }()
         return Label {
             Text(badge.text)
-                .foregroundStyle(isActive ? .primary : .secondary)
+                .foregroundStyle((isActive ? ColorRole.inkPrimary : .inkSecondary).color)
         } icon: {
+            // Ink, not orange (owner question A1): chrome stays ink, and filled versus outline
+            // plus the words already carry active versus at risk.
             Image(systemName: isActive ? "flame.fill" : "flame")
-                .foregroundStyle(isActive ? Color.orange : Color.secondary)
+                .foregroundStyle((isActive ? ColorRole.inkPrimary : .inkSecondary).color)
         }
         .typeRole(.label)
         .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
@@ -415,44 +427,85 @@ struct TodayView: View {
 
     private var dayHeader: some View {
         VStack(spacing: 0) {
-            HStack(spacing: Spacing.sm) {
-                Button { shiftDay(-1) } label: {
-                    Image(systemName: "chevron.left")
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Previous day")
-
-                VStack(alignment: .leading, spacing: 0) {
-                    titleLine
-                    Text(summaryLine)
-                        .typeRole(.supporting)
-                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                }
-                Spacer()
-
-                if !isToday {
-                    Button("Today") { goToToday() }
-                        .typeRole(.control)
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                }
-                Button { shiftDay(1) } label: {
-                    Image(systemName: "chevron.right")
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Next day")
-            }
-            .padding(.horizontal, Spacing.pageMargin)
-            .padding(.vertical, Spacing.xxs)
-
+            if typeSize.isAccessibilitySize { accessibilityHeaderRows } else { defaultHeaderRow }
             if !contents.allDay.isEmpty { allDayBanner }
-            Divider()
+            // The token, not the system Divider, so the rule matches every other edge.
+            Rectangle()
+                .fill(ColorRole.hairline.color)
+                .frame(height: Stroke.hairline)
         }
+        // Chrome follows the canvas cap (tokens section 1): past accessibility1 the header would
+        // take a quarter of the screen. The action area and the sheets still scale fully.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .background(.bar)
+    }
+
+    /// A 44 x 44 target around a glyph that is capped at xxxLarge, so it cannot balloon.
+    private func dayChevron(_ symbol: String, label: String, shift delta: Int) -> some View {
+        Button { shiftDay(delta) } label: {
+            Image(systemName: symbol)
+                .font(.body.weight(.semibold))
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .foregroundStyle(ColorRole.inkPrimary.color)
+                .frame(width: Spacing.minTap, height: Spacing.minTap)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private var todayButton: some View {
+        Button { goToToday() } label: {
+            Text("Today").typeRole(.control).capsuleMinimumTap()
+        }
+        .buttonStyle(.secondary)
+        .controlSize(.small)
+    }
+
+    /// No horizontal padding on the chevron side: the 44pt frames start at the screen edge, so the
+    /// visible glyph (about 10pt wide, centred) lands at the 16pt margin rather than 33pt in.
+    private var defaultHeaderRow: some View {
+        HStack(spacing: Spacing.sm) {
+            dayChevron("chevron.left", label: "Previous day", shift: -1)
+
+            VStack(alignment: .leading, spacing: 0) {
+                titleLine
+                Text(summaryLine)
+                    .typeRole(.supporting)
+                    .lineLimit(2)
+            }
+            Spacer()
+
+            if !isToday { todayButton }
+            dayChevron("chevron.right", label: "Next day", shift: 1)
+        }
+        .padding(.vertical, Spacing.xxs)
+    }
+
+    /// Accessibility sizes: the title row carries both chevrons, the summary gets the full width
+    /// and wraps (the narrow column between two 44pt chevrons is what used to cut it off), and the
+    /// Today button takes a third row. An `if` rather than `AnyLayout`, because the chevrons move
+    /// to a different row.
+    private var accessibilityHeaderRows: some View {
+        VStack(alignment: .leading, spacing: Spacing.xxs) {
+            HStack(spacing: 0) {
+                titleLine.padding(.leading, Spacing.pageMargin)
+                Spacer()
+                dayChevron("chevron.left", label: "Previous day", shift: -1)
+                dayChevron("chevron.right", label: "Next day", shift: 1)
+            }
+            Text(summaryLine)
+                .typeRole(.supporting)
+                .lineLimit(nil)
+                // Without this the stack clamps the text before it wraps, as the streak and the
+                // banner already guard against.
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, Spacing.pageMargin)
+            if !isToday {
+                todayButton.padding(.horizontal, Spacing.pageMargin)
+            }
+        }
+        .padding(.vertical, Spacing.xxs)
     }
 
     private var summaryLine: String {
@@ -477,7 +530,7 @@ struct TodayView: View {
 
     private var allDayBanner: some View {
         HStack(spacing: Spacing.xs) {
-            Image(systemName: "calendar").font(.caption2)
+            Image(systemName: "calendar").font(.footnote)
             Text(contents.allDay.map(\.title).joined(separator: " · "))
                 .typeRole(.supporting)
                 .lineLimit(1)
@@ -520,16 +573,21 @@ struct TodayView: View {
         // Not on a day that has passed: the card sells actions the day no longer accepts.
         if contents.isEmpty && armedTask == nil && !isPastDay {
             VStack(spacing: Spacing.xs) {
-                EmojiIllustration(emoji: "\u{1F5D3}\u{FE0F}", symbolName: "calendar")
-                    .padding(.bottom, Spacing.xxs)
+                // Hidden at accessibility sizes so the card fits above the bar.
+                if !typeSize.isAccessibilitySize {
+                    EmojiIllustration(emoji: "\u{1F5D3}\u{FE0F}", symbolName: "calendar")
+                        .padding(.bottom, Spacing.xxs)
+                }
                 if let template = templateForToday {
                     Text("Nothing planned yet")
                         .typeRole(.screenTitle)
                     Text("Add your \(template.name) for a ready-made day, then tap any free time to add more.")
                         .typeRole(.supporting)
                         .multilineTextAlignment(.center)
-                    Button("See what\u{2019}s in \(template.name)") { sheet = .templates }
-                        .buttonStyle(.bordered)
+                    Button { sheet = .templates } label: {
+                        Text("See what\u{2019}s in \(template.name)").typeRole(.control)
+                    }
+                        .buttonStyle(.secondary)
                         .padding(.top, Spacing.xxs)
                 } else {
                     Text("No template for \(weekdayName)s yet")
@@ -540,14 +598,17 @@ struct TodayView: View {
                     Text("Or tap any free time to add a block.")
                         .typeRole(.supporting)
                         .multilineTextAlignment(.center)
-                    Button("Set up a template") { sheet = .templates }
-                        .buttonStyle(.bordered)
+                    Button { sheet = .templates } label: {
+                        Text("Set up a template").typeRole(.control)
+                    }
+                        .buttonStyle(.secondary)
                         .padding(.top, Spacing.xxs)
                 }
             }
             .padding(Spacing.lg)
             .frame(maxWidth: 320)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Radius.sheet))
+            .cardEdge(radius: Radius.sheet)
             .padding(.horizontal, Spacing.xl)
         }
     }
@@ -572,34 +633,61 @@ struct TodayView: View {
 
     private func armedBar(for task: TaskItem) -> some View {
         let fits = !candidateGaps.isEmpty
-        return HStack(spacing: Spacing.sm) {
-            Image(systemName: fits ? "hand.tap.fill" : "exclamationmark.triangle.fill")
-                .foregroundStyle(fits ? Color.accentColor : .orange)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(fits ? "Tap a slot for “\(task.title)”" : "Nowhere to put “\(task.title)”")
-                    .typeRole(.control)
-                    .lineLimit(1)
-                Text(fits
-                     ? "\(candidateGaps.count) slot\(candidateGaps.count == 1 ? "" : "s") fit \(task.estimatedMinutes) min"
-                     : "The longest free stretch is \(Int(longestFreeStretch / 60)) min.")
-                    .typeRole(.supporting)
-            }
-            Spacer(minLength: Spacing.xxs)
-            // A dead end otherwise: the app knows the day is full and would
-            // offer nothing but retreat.
-            if !fits {
-                Button("Tomorrow") {
-                    shiftDay(1)
+        // Two 44pt capsules plus the icon leave about 115pt for "Nowhere to put ..." in a 361pt bar,
+        // so the no-fit variant, and everything at accessibility sizes, puts the buttons on a
+        // second row. The fits variant has one button and keeps a single row.
+        let stacked = !fits || typeSize.isAccessibilitySize
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.xs))
+            : AnyLayout(HStackLayout(spacing: Spacing.sm))
+        return layout {
+            HStack(spacing: Spacing.sm) {
+                Image(systemName: fits ? "hand.tap.fill" : "exclamationmark.triangle.fill")
+                    .foregroundStyle((fits ? ColorRole.accent : .warning).color)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(fits ? "Tap a slot for “\(task.title)”" : "Nowhere to put “\(task.title)”")
+                        .typeRole(.control)
+                        .lineLimit(stacked ? nil : 2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(fits
+                         ? "\(candidateGaps.count) slot\(candidateGaps.count == 1 ? "" : "s") fit \(task.estimatedMinutes) min"
+                         : "The longest free stretch is \(Int(longestFreeStretch / 60)) min.")
+                        .typeRole(.supporting)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .typeRole(.control)
+                if !stacked { Spacer(minLength: Spacing.xxs) }
             }
-            Button("Cancel") { disarm() }
-                .typeRole(.control)
+            // At accessibility sizes two capsules no longer fit side by side ("Tomorrow" broke
+            // mid-word), so they stack, trailing aligned.
+            let buttons = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .trailing, spacing: Spacing.xs))
+                : AnyLayout(HStackLayout(spacing: Spacing.xs))
+            HStack(spacing: 0) {
+                if stacked { Spacer(minLength: 0) }
+                buttons {
+                    // A dead end otherwise: the app knows the day is full and would
+                    // offer nothing but retreat.
+                    if !fits {
+                        armedButton("Tomorrow") { shiftDay(1) }
+                    }
+                    armedButton("Cancel") { disarm() }
+                }
+            }
         }
         .padding(.horizontal, Spacing.md)
         .padding(.vertical, Spacing.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Radius.card))
+        .cardEdge(radius: Radius.card)
         .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    private func armedButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).typeRole(.control).lineLimit(1).capsuleMinimumTap()
+        }
+        .buttonStyle(.secondary)
+        .controlSize(.small)
     }
 
     @ViewBuilder
@@ -633,14 +721,20 @@ struct TodayView: View {
                 Button {
                     addTemplate()
                 } label: {
-                    Label(templateForToday.map { "Add my \($0.name)" } ?? "Set up a template",
-                          systemImage: "square.stack.3d.up.fill")
-                        .typeRole(.control)
-                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-                        .minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity)
+                    // An HStack rather than a Label: a Label ignores `multilineTextAlignment`
+                    // for its title, so the second line at AX sizes hung under the icon.
+                    HStack(spacing: Spacing.xs) {
+                        Image(systemName: "square.stack.3d.up.fill")
+                            .accessibilityHidden(true)
+                        Text(templateForToday.map { "Add my \($0.name)" } ?? "Set up a template")
+                            .multilineTextAlignment(.center)
+                    }
+                    .typeRole(.control)
+                    .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                    .minimumScaleFactor(0.8)
+                    .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.secondary)
             }
         }
         .controlSize(.large)
@@ -661,9 +755,19 @@ struct TodayView: View {
                 .fixedSize(horizontal: false, vertical: true)
             if !stacked { Spacer(minLength: Spacing.xs) }
             if isToday {
-                Button("Try tomorrow") { shiftDay(1) }
+                Button { shiftDay(1) } label: {
+                    // A text-only button needs a symbol or shape (tokens 4.4).
+                    HStack(spacing: Spacing.xxs) {
+                        Text("Try tomorrow")
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .accessibilityHidden(true)
+                    }
                     .typeRole(.control)
+                    .foregroundStyle(ColorRole.inkPrimary.color)
                     .frame(minHeight: Spacing.minTap)
+                    .contentShape(Rectangle())
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -703,20 +807,22 @@ struct TodayView: View {
             Text("We added a sample Workday for Mon\u{2013}Fri.")
                 .typeRole(.chipTitle)
                 .accessibilityAddTraits(.isHeader)
+                .fixedSize(horizontal: false, vertical: true)
             Text("Add it to a day with one tap. Change it any time.")
                 .typeRole(.supporting)
+                .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: Spacing.sm) {
-                Button("Keep") { hasSeenStarterNote = true }
-                    .buttonStyle(.bordered)
+                Button { hasSeenStarterNote = true } label: { Text("Keep").typeRole(.control) }
+                    .buttonStyle(.secondary)
                     .controlSize(.large)
                     .accessibilityHint("Hides this note")
-                Button("Edit") {
+                Button {
                     hasSeenStarterNote = true
                     // The list, not the Workday editor (Q4): the editor needs a navigation
                     // push the sheet cannot be handed yet.
                     sheet = .templates
-                }
-                .buttonStyle(.bordered)
+                } label: { Text("Edit").typeRole(.control) }
+                .buttonStyle(.secondary)
                 .controlSize(.large)
                 .accessibilityHint("Opens your templates")
             }
@@ -724,6 +830,7 @@ struct TodayView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Spacing.md)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Radius.card))
+        .cardEdge(radius: Radius.card)
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
@@ -744,6 +851,8 @@ struct TodayView: View {
                     // shrink instead, so a long label cannot push the trailing buttons off.
                     .fixedSize(horizontal: true, vertical: true)
                     .minimumScaleFactor(typeSize.isAccessibilitySize ? 0.6 : 1)
+                    // Capped with the header (tokens section 1, open question A3).
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             }
         }
         // Beside More, in the slot the old `+` left. In the bar and not in a menu, so the count
@@ -761,8 +870,10 @@ struct TodayView: View {
                         Text(count).typeRole(.label)
                     }
                 }
+                .foregroundStyle(ColorRole.inkPrimary.color)
                 .frame(minWidth: Spacing.minTap, minHeight: Spacing.minTap)
                 .contentShape(Rectangle())
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             }
             .accessibilityLabel(InboxBadge.accessibilityLabel(count: openTasks.count))
             .accessibilityHint(InboxBadge.hint)
@@ -785,6 +896,7 @@ struct TodayView: View {
                 #endif
             } label: {
                 Image(systemName: "ellipsis.circle")
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             }
             .accessibilityLabel("More")
         }
@@ -840,9 +952,29 @@ struct TodayView: View {
 
     private func showPendingBanner() {
         planDraft = nil
+        // Read and cleared before anything can return, so a plan sheet swiped down without
+        // confirming (or any other dismissal) can never open the tray later.
+        let opensInbox = opensInboxAfterPlanSheet
+        opensInboxAfterPlanSheet = false
         guard let pending = pendingBanner else { return }
         pendingBanner = nil
         present(pending)
+        if opensInbox { openInboxAfterStamp() }
+    }
+
+    /// Q7. Asked while the plan sheet may still be up, so the "another sheet" input excludes it.
+    private func shouldOpenInbox(after result: StampResult) -> Bool {
+        InboxAfterStamp.shouldOpen(result, openTaskCount: openTasks.count, isPastDay: isPastDay,
+                                   isArmed: armedTask != nil,
+                                   otherSheetUp: (sheet != nil && sheet != .plan)
+                                       || selectedBlock != nil || newBlockRequest != nil)
+    }
+
+    /// The tray at `.medium`, the detent the banner action uses, with the banner (and its Undo)
+    /// shown in it. Never from a sheet's own `onDismiss` before `present` has run.
+    private func openInboxAfterStamp() {
+        inboxDetent = .medium
+        sheet = .inbox
     }
 
     /// Shows `incoming` unless it is advisory and a banner with an Undo is up (see
@@ -1021,6 +1153,7 @@ struct TodayView: View {
                     reload()
                     hasSeenStarterNote = true
                     withAnimation { banner = stampBanner(result) }
+                    if shouldOpenInbox(after: result) { openInboxAfterStamp() }
                     return
                 case .stale(let fresh):
                     planDraft = fresh
@@ -1052,6 +1185,9 @@ struct TodayView: View {
         let result = planner.stamp(StampTemplate(template), inputs: planInputs, openTasks: openTasks)
         reload()
         withAnimation { banner = stampBanner(result) }
+        // The same rule as the real paths (Q7), so the tray can be screenshotted without a tap.
+        // `-blockeyNoAutoInbox` keeps the banner on Today for the screenshots that are about it.
+        if !DemoScenario.suppressesAutoInbox, shouldOpenInbox(after: result) { openInboxAfterStamp() }
     }
     #endif
 }

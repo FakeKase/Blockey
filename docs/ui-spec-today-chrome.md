@@ -182,7 +182,7 @@ Other rules kept as shipped: advisory banners yield to a pending Undo (`PlanBann
 
 ### 4.3 In-tray tap on the message (Q7 safety)
 
-In the tray the banner is `banner.withoutAction`, so the message `Button` runs `onDismiss`. A stray tap on the message therefore drops the banner and its `UndoRecord`. Q7 opens the tray automatically with the banner in it, so this becomes a likelier mistake. Spec: **for a banner that has an Undo, a tap on the message body does nothing, on Today and in the tray**. It leaves through the timer, the VoiceOver xmark, a replacing banner or after Undo. Banners without Undo keep tap-to-dismiss. This is one condition in `PlanBannerView.message`. E8 later makes the dismiss an explicit control for warnings with Undo (its acceptance); this change is the minimum that Q7 needs, and E8 may widen or replace it. Open question A8.
+In the tray the banner is `banner.withoutAction`, so the message `Button` runs `onDismiss`. A stray tap on the message therefore drops the banner and its `UndoRecord`. Q7 opens the tray automatically with the banner in it, so this becomes a likelier mistake. Spec: **for a banner that has an Undo and no action, a tap on the message body does nothing, on Today and in the tray**. A banner that carries an action (for example a partial-failure stamp whose body opens the inbox) still runs it; the order is action first, then nothing if there is an Undo, then dismiss. In the tray the action is stripped, so there the tap does nothing. (Amended 2026-12-15 after the E6 build: the original wording conflicted with section 4.2 row 4.) It leaves through the timer, the VoiceOver xmark, a replacing banner or after Undo. Banners without Undo keep tap-to-dismiss. This is one condition in `PlanBannerView.message`. E8 later makes the dismiss an explicit control for warnings with Undo (its acceptance); this change is the minimum that Q7 needs, and E8 may widen or replace it. Open question A8.
 
 ### 4.4 Seam for E8 (do not build in E6)
 
@@ -245,7 +245,7 @@ Container `.regularMaterial` in `Radius.card` with the hairline edge, padding 16
 Layout changes, same strings:
 
 - Buttons use `.secondary` style, `control` role, `controlSize(.small)`, 44pt minimum height. They were bare text buttons, which tokens 4.4 do not allow.
-- Fits variant at default size: one row (icon, text column, Cancel). The title keeps `lineLimit(1)`.
+- Fits variant at default size: one row (icon, text column, Cancel). The title allows `lineLimit(2)`, so it wraps before it truncates and the owner can see which task is armed (amended 2026-12-15: a user-written title is unbounded, and `lineLimit(1)` hid it at default size).
 - No-fit variant, and every variant at accessibility sizes: two rows. Row 1 is icon and text column (title `lineLimit(nil)`, detail wraps). Row 2 is the buttons, trailing aligned, `Spacing.xs` apart. Reason: two 44pt capsules plus a 24pt icon leave about 115pt for `Nowhere to put “Deep work”` in a 361pt bar, so it would truncate.
 - The two-row variant is the one Today-first never designed. Its states: default, and `Tomorrow` moves to the next day and **keeps** the armed task (existing behaviour of `shiftDay(1)`; do not change it).
 

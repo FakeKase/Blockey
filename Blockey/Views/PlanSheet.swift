@@ -258,14 +258,14 @@ struct PlanSheet: View {
                 Text("This template is empty").typeRole(.screenTitle)
                 Text("Add a few rows to \(name), then come back.")
                     .typeRole(.supporting).multilineTextAlignment(.center)
-                Button("Edit \(name)", action: onEditTemplate)
-                    .buttonStyle(.bordered)
+                Button(action: onEditTemplate) { Text("Edit \(name)").capsuleMinimumTap() }
+                    .buttonStyle(.secondary)
             } else {
                 Text("No template for \(dayPhrase)").typeRole(.screenTitle)
                 Text("Choose one in Templates, then come back.")
                     .typeRole(.supporting).multilineTextAlignment(.center)
-                Button("Open Templates", action: onEditTemplate)
-                    .buttonStyle(.bordered)
+                Button(action: onEditTemplate) { Text("Open Templates").capsuleMinimumTap() }
+                    .buttonStyle(.secondary)
             }
         }
         .padding(Spacing.xl)

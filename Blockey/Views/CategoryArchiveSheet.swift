@@ -105,7 +105,7 @@ struct CategoryArchiveSheet: View {
             Button { run(nil) } label: {
                 Text(CategoryUsage.archiveWithoutMoving).frame(maxWidth: .infinity, minHeight: 28)
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.secondary)
         }
         .padding(.horizontal, Spacing.pageMargin)
         .padding(.vertical, Spacing.xs)

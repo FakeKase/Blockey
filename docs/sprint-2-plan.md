@@ -240,6 +240,8 @@ Acceptance
 
 - Added from the E3 design review (2026-12-14): remove the interim `titleOnly` cap at the `large` text size (`ChipDensity.maxTypeSize`), so 15-minute titles, the meeting lock and the glyph scale for accessibility sizes. Make `hourHeight`, `minimumBlockHeight`, the glyph slot and the density thresholds scaled metrics, with thresholds derived from line heights measured at the current size. Gutter hour labels do not truncate ("9 P / M" at accessibility1 today). Evidence: `e3-light-ax1.png` shows the 30-minute and 60-minute chips clipped, with the glyph overlapping the title.
 
+- Added from the E6 design review (2026-12-15): at accessibility sizes the now-time pill must not be clipped by the header. It overflows the fixed 52 pt gutter and sits half under the header rule when the scroll anchor puts the now-line at the very top. Anchor the now-line about 24 pt below the top and give the content a top margin of half the pill height. Gutter width scales with type. Evidence: `e6-default-ax3.png`.
+
 Build: `frontend-engineer`. Spec: `designer`. Review: `qa-engineer` (Dynamic Type matrix to AX5). Owner: CP5 (phone VoiceOver, cannot be delegated).
 
 ### E9. Task and template upkeep (issue #19) · L · owner 3.5 h · depends on: E7

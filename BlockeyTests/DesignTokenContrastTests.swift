@@ -76,6 +76,13 @@ struct DesignTokenContrastTests {
     }
 
     @Test(arguments: [false, true])
+    func secondaryButtonLabelClearsItsFill(dark: Bool) {
+        // The pair the secondary style really draws (E6), so a role swap fails here.
+        let roles = SecondaryButtonStyle.roles
+        check(roles.label, on: roles.fill, atLeast: 4.5, dark: dark)
+    }
+
+    @Test(arguments: [false, true])
     func armedSlotTextOnTheAccentWash(dark: Bool) {
         // "Tap to place": ink on the wash composited over the window band. Was 3.44 / 4.08 before.
         let wash = M.composite(c(.accent, dark), alpha: AccentWash.opacity(isDark: dark),

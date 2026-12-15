@@ -98,10 +98,21 @@ struct PlanBannerView: View {
             message
             if banner.undo != nil {
                 Button(action: onUndo) {
-                    Text("Undo")
-                        .typeRole(.chipTitle)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
+                    // A text-only button has no shape to say "tappable" now that ink is the
+                    // accent (tokens 4.4), so it carries a symbol. The label stays "Undo".
+                    HStack(spacing: Spacing.xxs) {
+                        Image(systemName: "arrow.uturn.backward")
+                            .font(.footnote)
+                            .accessibilityHidden(true)
+                        Text("Undo")
+                    }
+                    .typeRole(.chipTitle)
+                    .foregroundStyle(ColorRole.inkPrimary.color)
+                    // Padding before the frame: the label is wider than 44pt, so the frame alone
+                    // left the text about 4pt from the card edge. This gives ~12pt and a wider hit.
+                    .padding(.horizontal, Spacing.xs)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .accessibilityHint(banner.undoHint)
             }
@@ -109,6 +120,7 @@ struct PlanBannerView: View {
             if voiceOverRunning {
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")
+                        .foregroundStyle(ColorRole.inkPrimary.color)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -119,6 +131,7 @@ struct PlanBannerView: View {
         .padding(.trailing, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Radius.card))
+        .cardEdge(radius: Radius.card)
         .transition(.move(edge: .bottom).combined(with: .opacity))
         .accessibilityElement(children: .contain)
         .accessibilityAction(.escape, onDismiss)
@@ -126,32 +139,58 @@ struct PlanBannerView: View {
         // tray opens, and that must not read the same message again.
     }
 
+    /// What a tap on the message does. A banner with an action opens it; otherwise one that
+    /// carries Undo does nothing, because it is the only way back and Q7 now opens the tray
+    /// with this banner in it, under the thumb. A plain banner dismisses.
+    private enum BodyTap { case action, nothing, dismiss }
+
+    private var bodyTap: BodyTap {
+        if banner.action != nil { return .action }
+        return banner.undo != nil ? .nothing : .dismiss
+    }
+
+    @ViewBuilder
     private var message: some View {
-        Button(action: banner.action == nil ? onDismiss : onAction) {
-            HStack(spacing: Spacing.xs) {
-                Image(systemName: banner.isWarning ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                    .font(.footnote)
-                    .foregroundStyle(banner.isWarning ? Color.orange : Color.green)
-                    .accessibilityHidden(true)
-                Text(banner.text)
-                    .typeRole(.label)
-                    .foregroundStyle(ColorRole.inkPrimary.color)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                if banner.action != nil {
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                }
-            }
-            .padding(.vertical, Spacing.xs)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+        switch bodyTap {
+        case .action, .dismiss:
+            Button(action: bodyTap == .action ? onAction : onDismiss) { messageRow }
+                .buttonStyle(.plain)
+                .accessibilityLabel(messageLabel)
+                .accessibilityHint(bodyTap == .action ? "Opens your inbox" : "Dismisses this message")
+        case .nothing:
+            // Not a Button: a dead control that VoiceOver announces as tappable would be a bug.
+            // The screen reader still gets the whole sentence, and Undo is its own element.
+            messageRow
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(messageLabel)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel((banner.isWarning ? "Warning. " : "") + banner.text)
-        .accessibilityHint(banner.action == nil ? "Dismisses this message" : "Opens your inbox")
+    }
+
+    private var messageLabel: String { (banner.isWarning ? "Warning. " : "") + banner.text }
+
+    private var messageRow: some View {
+        HStack(spacing: Spacing.xs) {
+            Image(systemName: banner.isWarning ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .font(.footnote)
+                // Success has no colour (tokens D4), and green is also a category hue.
+                .foregroundStyle((banner.isWarning ? ColorRole.warning : .inkPrimary).color)
+                .accessibilityHidden(true)
+            Text(banner.text)
+                .typeRole(.label)
+                .foregroundStyle(ColorRole.inkPrimary.color)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if banner.action != nil {
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(ColorRole.inkTertiary.color)
+                    .padding(.trailing, Spacing.xs)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.vertical, Spacing.xs)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
     }
 }

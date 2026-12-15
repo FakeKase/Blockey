@@ -177,8 +177,8 @@ Usage rules: a category tint is never text (S4). `destructive` and `warning` col
 | State | Recipe |
 |---|---|
 | Primary button, default | Fill `accent`, label `onAccent`, `control` role, `radius.card` or capsule |
-| Pressed | Fill at 85 percent opacity |
-| Disabled | Fill `accent` at 30 percent, label `onAccent`; contrast is exempt, and the control has `.disabled(true)` for VoiceOver |
+| Pressed | Whole button at 80 percent opacity (shipped in `PrimaryButtonStyle` and `SecondaryButtonStyle`) |
+| Disabled | Whole button at 40 percent opacity, same roles; contrast is exempt, and the control has `.disabled(true)` for VoiceOver |
 | Secondary button | Fill `controlFill`, label `inkPrimary` |
 | Text-only button | `inkPrimary`, `control` weight, with a chevron or symbol. Colour no longer says "tappable", so the shape must. |
 | Destructive button | Fill `destructive`, label `onAccent` |
