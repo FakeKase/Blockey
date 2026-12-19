@@ -42,20 +42,16 @@ struct NewBlockSheet: View {
     @State private var start: Date
     @State private var room: TimeInterval
     @State private var notice: Notice?
-    /// A conflict with no later fit: nothing to offer, so Add is off until the length changes.
-    @State private var noRoomLeft = false
     /// Set once written, so a second tap during the dismiss animation cannot add a second block.
     @State private var isDone = false
     /// The length a suggestion was cut to, so the note names it. Cleared when the length changes.
     @State private var shortenedTo: Int?
 
     private enum Notice: Equatable {
-        case conflict(String)
         case saveFailed
 
         var text: String {
             switch self {
-            case .conflict(let text): text
             case .saveFailed: "Couldn\u{2019}t save the block to your calendar. Nothing was added. Try again."
             }
         }
@@ -90,19 +86,11 @@ struct NewBlockSheet: View {
     private var hasTitle: Bool { !ComposerTitle.forSubmit(draft.title).isEmpty }
 
     private var canAdd: Bool {
-        hasTitle && !noRoomLeft && !isDone && draft.minutes > 0 && draft.minutes <= available
+        hasTitle && !isDone && draft.minutes > 0 && draft.minutes <= available
     }
 
-    private var buttonLabel: String {
-        noRoomLeft ? "No free time" : PlanCopy.addBlockButton(start: start)
-    }
-
-    /// The fit note, or in its place the shortened note. Never both.
-    private var lengthNote: String? {
-        if let shortenedTo, shortenedTo == draft.minutes { return PlanCopy.shortened(to: shortenedTo) }
-        if draft.durations.contains(where: { $0 > available }) { return PlanCopy.fitNote(availableMinutes: available) }
-        return nil
-    }
+    /// Interim, until the page is rebuilt (docs/ui-spec-new-block.md): no time in the label.
+    private var buttonLabel: String { NewBlockDraft.addLabel }
 
     private var planner: DayPlanner { DayPlanner(writer: calendars, context: context) }
 
@@ -132,10 +120,6 @@ struct NewBlockSheet: View {
                         // pass the free time even if the room shrank while the picker was open.
                         onCustomLengthChosen: { setMinutes($0) }
                     )
-
-                    if let lengthNote {
-                        Text(lengthNote).typeRole(.supporting)
-                    }
                 }
                 .padding(.horizontal, Spacing.pageMargin)
                 .padding(.top, Spacing.xs)
@@ -163,10 +147,6 @@ struct NewBlockSheet: View {
             }
             .onChange(of: draft.minutes) { _, new in
                 if new != shortenedTo { shortenedTo = nil }
-                // A shorter block may fit where the last one did not. The notice that said
-                // otherwise goes with it, or "nothing else fits" would sit above an enabled Add.
-                noRoomLeft = false
-                if case .conflict = notice { notice = nil }
             }
             .onChange(of: notice) { _, new in
                 if let new { AccessibilityNotification.Announcement(new.text).post() }
@@ -253,65 +233,15 @@ struct NewBlockSheet: View {
         let inputs = makeInputs()
         let chosen = range
         notice = nil
-
-        // `addBlockIfFree` only looks for busy time, so the window is checked first, from the same
-        // fresh inputs (`NewBlockPlacement`). Typing takes a while; a start that was "now" when
-        // the sheet opened can have passed. It is treated like a meeting arriving: offer the next
-        // free time, snapped to the grid.
-        switch NewBlockPlacement.check(chosen, plannableWindow: inputs.plannableWindow,
-                                       snapMinutes: snapMinutes, calendar: inputs.calendar,
-                                       busy: { busy(for: inputs) }) {
-        case .proceed:
-            break
-        case .offer(let start, let room):
-            settle(onStart: start, room: room)
-            return
-        case .noRoom:
-            settleWithNothing()
-            return
-        }
-
         do {
-            switch try planner.addBlockIfFree(title: title, range: chosen,
-                                              categorySlug: draft.category, inputs: inputs) {
-            case .written:
-                isDone = true
-                onAdded(title, chosen.start)
-            case .conflict(let nextFit):
-                guard let nextFit else { settleWithNothing(); return }
-                let gaps = freshGaps(inputs, minimumDuration: chosen.duration)
-                // The rest of the gap, so the length chips keep telling the truth at the new time.
-                let room = gaps.first(where: { $0.contains(nextFit.start) })
-                    .map { $0.end.timeIntervalSince(nextFit.start) } ?? nextFit.duration
-                settle(onStart: nextFit.start, room: room)
-            }
+            // No busy check: the old chips cap the length to the free room, so this stays clear
+            // until the page is rebuilt, and a meeting that arrived while typing is allowed.
+            try planner.addBlock(title: title, range: chosen, categorySlug: draft.category, inputs: inputs)
+            isDone = true
+            onAdded(title, chosen.start)
         } catch {
-            // The planner records nothing when the calendar refuses, so nothing was added.
+            // The planner records nothing when the calendar (or the day rule) refuses.
             notice = .saveFailed
         }
-    }
-
-    private func busy(for inputs: DayPlanInputs) -> [TimeRange] {
-        calendars.contents(for: inputs.date,
-                           ignoring: inputs.hiddenCalendarIDs,
-                           calendar: inputs.calendar).busy
-    }
-
-    private func freshGaps(_ inputs: DayPlanInputs, minimumDuration: TimeInterval) -> [TimeRange] {
-        DaySchedule.gaps(busy: busy(for: inputs), within: inputs.plannableWindow,
-                         minimumDuration: minimumDuration)
-    }
-
-    /// Keeps the text and choices and moves to the next free time.
-    private func settle(onStart next: Date, room nextRoom: TimeInterval) {
-        start = next
-        room = nextRoom
-        notice = .conflict(PlanCopy.conflict(nextFit: next, dayPhrase: dayPhrase))
-    }
-
-    /// Nothing later fits: turn Add off until the length changes.
-    private func settleWithNothing() {
-        noRoomLeft = true
-        notice = .conflict(PlanCopy.conflict(nextFit: nil, dayPhrase: dayPhrase))
     }
 }

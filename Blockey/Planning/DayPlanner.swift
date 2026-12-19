@@ -232,12 +232,25 @@ enum StampRefusal: Error, Equatable, LocalizedError {
     var errorDescription: String? { PlanCopy.planDayHasPassed }
 }
 
-/// What adding one block did.
-enum AddBlockOutcome: Equatable {
-    case written(Block)
-    /// The range overlaps something that is busy now. Nothing was written. `nextFit` is the
-    /// nearest later slot of the same length, or nil when none is left on the day.
-    case conflict(nextFit: TimeRange?)
+/// Why the New block page's Add wrote nothing, short of the calendar itself failing (which
+/// throws the calendar's own error). Both are checked from the range alone, so a view that holds
+/// the page's limits (`NewBlockRange`) never meets them; they are the backstop.
+enum AddBlockRefusal: Error, Equatable {
+    /// Not wholly inside the day the page is open on. Includes a block that would cross midnight.
+    case leavesDay
+    /// Under a minute, or over `ManualEdit.maxMinutes` from that start.
+    case lengthOutOfRange(maxMinutes: Int)
+}
+
+/// What the New block page's Add wrote.
+struct AddBlockResult: Equatable {
+    let block: Block
+    /// The blocking fixed events the new block overlaps, in start order. Empty means clear:
+    /// success feedback. Overlapping only your own blocks is not reported (the timeline lays
+    /// them side by side), exactly as the drag marker does not.
+    let overlapping: [Block]
+
+    var overlapsFixed: Bool { !overlapping.isEmpty }
 }
 
 /// What filling the day did.
@@ -720,33 +733,43 @@ struct DayPlanner {
         return PlaceResult(created: block, deletedTask: snapshot)
     }
 
-    /// The New block sheet's "Add block": one block, written and counted here so every add path
-    /// records the day in the same place.
+    /// The New block page's "Add block": one block, anywhere in the day, **with no busy check**.
+    /// A manual add may overlap a fixed event; the result says so (`overlapping`), so the page can
+    /// buzz a warning and the banner can name the meeting. Automatic placement is a different
+    /// path and never overlaps.
     ///
-    /// The day is read fresh first, because a meeting may have arrived while the user typed.
-    /// Fixed events always win: if `range` now overlaps anything busy, **nothing is written** and
-    /// the outcome carries the nearest later fit for the same length, so the sheet can offer it.
-    /// Throws, having recorded nothing, if the calendar refuses the write.
+    /// Gated by `NewBlockRange.validate` (inside the day, a minute up to `maxMinutes`), never by
+    /// `ManualEdit.crossesMidnightByEdit`, which reads a new range as unchanged. Throws
+    /// `AddBlockRefusal` before touching the calendar, and the calendar's error, having changed
+    /// nothing, if it refuses the write.
+    ///
+    /// Overlap is read *after* the write succeeds from the day's own blocking events, fresh, so a
+    /// meeting that arrived while the person typed is named. A validated range lies inside one
+    /// day, so `daysCovered` has one element; it is still read through `blockingEvents` so this
+    /// and the block sheet cannot disagree.
     @discardableResult
-    func addBlockIfFree(title: String, range: TimeRange, categorySlug: String?,
-                        inputs: DayPlanInputs) throws -> AddBlockOutcome {
-        let busy = writer.contents(for: inputs.date,
-                                   ignoring: inputs.hiddenCalendarIDs,
-                                   calendar: inputs.calendar).busy
-        if busy.contains(where: { $0.overlaps(range) }) {
-            // From the chosen start on, so the offer is the next time after the one that was
-            // lost, not an earlier gap the user already scrolled past.
-            let gaps = DaySchedule.gaps(busy: busy, within: inputs.plannableWindow,
-                                        minimumDuration: range.duration)
-            return .conflict(nextFit: DaySchedule.firstFit(duration: range.duration, in: gaps,
-                                                           notBefore: range.start))
+    func addBlock(title: String, range: TimeRange, categorySlug: String?,
+                  inputs: DayPlanInputs) throws -> AddBlockResult {
+        switch NewBlockRange.validate(range, day: inputs.date, calendar: inputs.calendar) {
+        case .ok: break
+        case .leavesDay: throw AddBlockRefusal.leavesDay
+        case .lengthOutOfRange(let ceiling): throw AddBlockRefusal.lengthOutOfRange(maxMinutes: ceiling)
         }
         let block = try writer.createBlock(title: title,
                                            range: range,
                                            categorySlug: categorySlug,
                                            sourceTaskID: nil,
                                            alarmMinutesBefore: inputs.alarmMinutesBefore)
-        return .written(block)
+        func fixed(on day: Date) -> [Block] {
+            writer.contents(for: day, ignoring: inputs.hiddenCalendarIDs, calendar: inputs.calendar).blockingFixed
+        }
+        let events = ManualEdit.blockingEvents(covering: block.range, viewedDay: inputs.date,
+                                               viewedEvents: fixed(on: inputs.date),
+                                               calendar: inputs.calendar, eventsOn: fixed(on:),
+                                               range: \.range,
+                                               sameEvent: { $0.id == $1.id && $0.range == $1.range })
+        return AddBlockResult(block: block,
+                              overlapping: ManualEdit.conflicts(block.range, with: events, range: \.range))
     }
 
     /// Turns a block back into an inbox task. Throws, inserting nothing, if the delete fails.

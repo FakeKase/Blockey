@@ -74,43 +74,6 @@ enum FreeTimeTap {
     }
 }
 
-// MARK: Adding from the New block sheet
-
-enum NewBlockPlacement {
-    enum Check: Equatable {
-        /// The range lies inside the plannable window: ask the planner, which looks for busy time.
-        case proceed
-        /// It does not (the start passed while the user typed). This is the next free time.
-        case offer(start: Date, room: TimeInterval)
-        /// It does not, and nothing later fits.
-        case noRoom
-    }
-
-    /// `addBlockIfFree` only looks for busy time. It would write a block that starts before now,
-    /// or outside the planning window, so that is refused here, from fresh inputs.
-    ///
-    /// The offered start goes through `DaySchedule.firstFreeSlot`, which snaps up to the grid and
-    /// clamps into the gap. Without that the offer would be the raw plannable start, which is
-    /// "now" to the minute (2:41 PM). `busy` is read only when it is needed.
-    static func check(_ chosen: TimeRange,
-                      plannableWindow: TimeRange,
-                      snapMinutes: Int,
-                      calendar: Calendar,
-                      busy: () -> [TimeRange]) -> Check {
-        guard !plannableWindow.contains(chosen) else { return .proceed }
-        // Never earlier than the start that was chosen, as before: a miss at the far end of the
-        // window must not slide the block back to the morning.
-        let later = TimeRange(start: Swift.max(plannableWindow.start, chosen.start), end: plannableWindow.end)
-        guard !later.isEmpty,
-              let slot = DaySchedule.firstFreeSlot(busy: busy(), plannableWindow: later,
-                                                   snapMinutes: snapMinutes,
-                                                   minimumDuration: chosen.duration,
-                                                   calendar: calendar)
-        else { return .noRoom }
-        return .offer(start: slot.start, room: slot.room)
-    }
-}
-
 // MARK: Spoken labels
 
 enum SpokenDuration {

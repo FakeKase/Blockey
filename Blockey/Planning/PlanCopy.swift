@@ -112,26 +112,11 @@ enum PlanCopy {
         return "Added \(quoted) \(when)"
     }
 
-    /// Inline in the sheet when a meeting arrived while the user typed. With a later fit the
-    /// button then offers that time; without one the button is disabled.
-    static func conflict(nextFit: Date?, dayPhrase: String) -> String {
-        if let nextFit {
-            return "That time is no longer free. The next free time is \(timeText(nextFit))."
-        }
-        return "That time is no longer free, and nothing else fits \(on(dayPhrase))."
-    }
-
-    /// The sheet's primary button.
-    static func addBlockButton(start: Date) -> String { "Add block at \(timeText(start))" }
-
-    /// Shown when some length chip is disabled. `minutes` is what is free there.
-    static func fitNote(availableMinutes minutes: Int) -> String {
-        "Only \(SuggestionChipText.duration(minutes)) free here."
-    }
-
-    /// Shown once, in place of the fit note, after a suggestion's length was cut to the free time.
-    static func shortened(to minutes: Int) -> String {
-        "Shortened to \(SuggestionChipText.duration(minutes)) to fit the free time."
+    /// The banner after a manual add that overlaps a fixed event: the success line, then the
+    /// overlap words (`OverlapCopy.row`, passed in so `Planning/` stays clear of `Views/`):
+    /// `Added “Gym” at 1:00 PM. Overlaps Client call, 1:00 PM to 2:00 PM.` Shown as a warning.
+    static func addedOverlapping(title: String, start: Date, dayPhrase: String, overlapRow: String) -> String {
+        "\(added(title: title, start: start, dayPhrase: dayPhrase)). \(overlapRow)"
     }
 
     /// The chip that restores the last block's category and length: `Same as last: Focus, 1h`.

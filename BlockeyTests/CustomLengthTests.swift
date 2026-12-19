@@ -192,12 +192,8 @@ struct CustomLengthTests {
         d.title = "Read"
         d.select(customMinutes: 190)
         let range = TimeRange(start: at(11), duration: TimeInterval(d.minutes * 60))
-        let outcome = try planner.addBlockIfFree(title: d.title, range: range, categorySlug: d.category, inputs: inputs)
-        guard case .written(let block) = outcome else {
-            Issue.record("expected .written, got \(outcome)")
-            return
-        }
-        #expect(block.range.duration == 190 * 60)
+        let result = try planner.addBlock(title: d.title, range: range, categorySlug: d.category, inputs: inputs)
+        #expect(result.block.range.duration == 190 * 60)
     }
 
     @Test("The inbox task takes its estimate from the draft's custom length")

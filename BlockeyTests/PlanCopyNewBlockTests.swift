@@ -33,24 +33,14 @@ struct PlanCopyNewBlockTests {
                 == "Added \u{201C}Gym\u{201D} for tomorrow at \(clock)")
     }
 
-    @Test("Conflict line, with and without a later fit")
-    func conflict() {
-        let t = time(15)
-        #expect(PlanCopy.conflict(nextFit: t, dayPhrase: "today")
-                == "That time is no longer free. The next free time is \(PlanCopy.timeText(t)).")
-        #expect(PlanCopy.conflict(nextFit: nil, dayPhrase: "today")
-                == "That time is no longer free, and nothing else fits today.")
-        #expect(PlanCopy.conflict(nextFit: nil, dayPhrase: "Thursday")
-                == "That time is no longer free, and nothing else fits on Thursday.")
-    }
-
-    @Test("Button, fit note and shortened line use the chip duration format")
-    func fitCopy() {
-        #expect(PlanCopy.addBlockButton(start: time(14, 30)) == "Add block at \(PlanCopy.timeText(time(14, 30)))")
-        #expect(PlanCopy.fitNote(availableMinutes: 45) == "Only 45m free here.")
-        #expect(PlanCopy.fitNote(availableMinutes: 90) == "Only 1.5h free here.")
-        #expect(PlanCopy.shortened(to: 45) == "Shortened to 45m to fit the free time.")
-        #expect(PlanCopy.shortened(to: 60) == "Shortened to 1h to fit the free time.")
+    @Test("Added banner for an overlapping add: the success line, then the overlap words")
+    func addedOverlapping() {
+        let t = time(13)
+        let row = "Overlaps Client call, 1:00 PM to 2:00 PM."
+        #expect(PlanCopy.addedOverlapping(title: "Gym", start: t, dayPhrase: "today", overlapRow: row)
+                == "Added \u{201C}Gym\u{201D} at \(PlanCopy.timeText(t)). \(row)")
+        #expect(PlanCopy.addedOverlapping(title: "Gym", start: t, dayPhrase: "Thursday", overlapRow: row)
+                == "Added \u{201C}Gym\u{201D} for Thursday at \(PlanCopy.timeText(t)). \(row)")
     }
 
     @Test("Same as last chip")
@@ -74,9 +64,9 @@ struct PlanCopyNewBlockTests {
         let strings = [
             PlanCopy.noFreeTime(dayPhrase: "today"), PlanCopy.noFreeTime(dayPhrase: "Thursday"),
             PlanCopy.dayHasPassed, PlanCopy.added(title: "Gym", start: t, dayPhrase: "today"),
-            PlanCopy.conflict(nextFit: t, dayPhrase: "today"), PlanCopy.conflict(nextFit: nil, dayPhrase: "today"),
-            PlanCopy.addBlockButton(start: t), PlanCopy.fitNote(availableMinutes: 45),
-            PlanCopy.shortened(to: 45), PlanCopy.sameAsLast(categoryName: "Focus", minutes: 60),
+            PlanCopy.addedOverlapping(title: "Gym", start: t, dayPhrase: "today",
+                                      overlapRow: "Overlaps Client call and 2 more events."),
+            PlanCopy.sameAsLast(categoryName: "Focus", minutes: 60),
         ] + [DaySchedule.TapRejection.tooShort, .passed, .outsideHours].compactMap(PlanCopy.tapWarning(for:))
         for string in strings {
             #expect(!string.contains("\u{2014}"), "\(string)")
