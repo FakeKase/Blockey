@@ -1080,19 +1080,18 @@ struct TodayView: View {
     /// the repaired block. Read through the same `CalendarService.contents` path as the timeline.
     /// A block inside the viewed day, the common case, costs no extra fetch.
     private func blockingFixed(forSheetOn block: Block) -> [Block] {
-        let viewed = calendar.startOfDay(for: selectedDate)
-        let extra = ManualEdit.daysCovered(by: block.range, calendar: calendar).filter { $0 != viewed }
-        var found = contents.blockingFixed
-        for day in extra {
-            for event in calendars.contents(for: day, ignoring: hiddenCalendarIDs, calendar: calendar).blockingFixed
-            // A recurring event shares one identifier across occurrences, so the range is part of
-            // the identity; a multi-day event read from two days is one event.
-            where !found.contains(where: { $0.id == event.id && $0.range == event.range }) {
-                found.append(event)
-            }
-        }
-        return found
+        ManualEdit.blockingEvents(
+            covering: block.range, viewedDay: selectedDate, viewedEvents: contents.blockingFixed,
+            calendar: calendar, eventsOn: sheetDayEvents, range: \.range, sameEvent: Self.sameEvent)
     }
+
+    private func sheetDayEvents(_ day: Date) -> [Block] {
+        calendars.contents(for: day, ignoring: hiddenCalendarIDs, calendar: calendar).blockingFixed
+    }
+
+    /// A recurring event shares one identifier across occurrences, so the range is part of the
+    /// identity; a multi-day event read from two days is one event.
+    private static func sameEvent(_ a: Block, _ b: Block) -> Bool { a.id == b.id && a.range == b.range }
 
     /// The block sheet's Save. The same gate as a drag: an edit may overlap a meeting (it buzzes a
     /// warning once the sheet is gone) but may not create a midnight crossing. An unchanged range
@@ -1103,9 +1102,13 @@ struct TodayView: View {
             planFeedback.fire(.error)
             return
         }
-        let overlaps = !ManualEdit.conflicts(range, with: contents.blockingFixed, range: \.range).isEmpty
+        // The same events the sheet's notice showed (`ManualEdit.blockingEvents` via the helper).
+        let overlaps = ManualEdit.savedOverlapWarning(
+            original: block.range, proposed: range, viewedDay: selectedDate,
+            viewedEvents: contents.blockingFixed, calendar: calendar,
+            eventsOn: sheetDayEvents, range: \.range, sameEvent: Self.sameEvent)
         let saved = perform { try calendars.update(block, title: title, range: range, categorySlug: category) }
-        if saved, overlaps, range != block.range { savedOverlappingMeeting = true }
+        if saved, overlaps { savedOverlappingMeeting = true }
     }
 
     private func show(_ text: String, warning: Bool = false, advisory: Bool = false) {

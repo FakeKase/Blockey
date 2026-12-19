@@ -149,14 +149,54 @@ enum ManualEdit {
     static func daysCovered(by range: TimeRange, calendar: Calendar) -> [Date] {
         var days: [Date] = []
         var cursor = calendar.startOfDay(for: range.start)
-        // A day is never skipped: each step goes to the next midnight, and the loop is bounded.
-        while days.count < 32 {
+        // No cap: a block is limited elsewhere, and a silent stop would drop a touched day. The
+        // loop ends because each step must move strictly forward.
+        while true {
             days.append(cursor)
-            guard let next = calendar.date(byAdding: .day, value: 1, to: cursor), next > cursor,
-                  next < range.end else { break }
+            // Step from a start-of-day value, then re-snap: where a zone skips midnight (Sao Paulo
+            // 2018-11-04) the plain step lands on 01:00 or on the day before, and `startOfDay`
+            // names the day's real first instant either way.
+            guard let stepped = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
+            let next = calendar.startOfDay(for: stepped)
+            guard next > cursor, next < range.end else { break }
             cursor = next
         }
         return days
+    }
+
+    /// The blocking events the sheet's overlap notice and the post-save warning both read: the
+    /// viewed day's own, then those of every other day `range` covers, without duplicates. One
+    /// computation for both, so the notice and the warning cannot disagree. `eventsOn` loads one
+    /// day (the view passes the same `CalendarService.contents` path as the timeline) and is not
+    /// called for the viewed day, which the caller already holds. `sameEvent` is the identity: a
+    /// recurring event shares an identifier across occurrences, so it should compare the range too.
+    static func blockingEvents<T>(covering range: TimeRange, viewedDay: Date, viewedEvents: [T],
+                                  calendar: Calendar, eventsOn: (Date) -> [T],
+                                  range rangeOf: (T) -> TimeRange,
+                                  sameEvent: (T, T) -> Bool) -> [T] {
+        let viewed = calendar.startOfDay(for: viewedDay)
+        var found = viewedEvents
+        for day in daysCovered(by: range, calendar: calendar) where day != viewed {
+            for event in eventsOn(day) where !found.contains(where: { sameEvent($0, event) }) {
+                found.append(event)
+            }
+        }
+        return found
+    }
+
+    /// Whether a save of `proposed` over `original` should buzz the overlap warning: the range
+    /// changed and now meets a blocking event. Reads the events through `blockingEvents` over the
+    /// original's days, the very set the sheet showed, so an overnight repair opened from its
+    /// second day still sees a meeting on the first.
+    static func savedOverlapWarning<T>(original: TimeRange, proposed: TimeRange, viewedDay: Date,
+                                       viewedEvents: [T], calendar: Calendar,
+                                       eventsOn: (Date) -> [T], range rangeOf: (T) -> TimeRange,
+                                       sameEvent: (T, T) -> Bool) -> Bool {
+        guard proposed != original else { return false }
+        let events = blockingEvents(covering: original, viewedDay: viewedDay, viewedEvents: viewedEvents,
+                                    calendar: calendar, eventsOn: eventsOn, range: rangeOf,
+                                    sameEvent: sameEvent)
+        return !conflicts(proposed, with: events, range: rangeOf).isEmpty
     }
 
     // MARK: Resize intent

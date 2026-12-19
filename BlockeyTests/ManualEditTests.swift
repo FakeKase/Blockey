@@ -385,6 +385,71 @@ struct ManualEditTests {
         #expect(days == [date(ny, 2027, 3, 13), date(ny, 2027, 3, 14), date(ny, 2027, 3, 15)])
     }
 
+    @Test func daysCoveredKeepsTheDayWhoseMidnightDoesNotExist() {
+        // Sao Paulo skipped 2018-11-04 00:00 (clocks went 00:00 to 01:00), so that day starts at 01:00.
+        var sp = Calendar(identifier: .gregorian)
+        sp.timeZone = TimeZone(identifier: "America/Sao_Paulo") ?? .gmt
+        let start = sp.date(from: DateComponents(year: 2018, month: 11, day: 3, hour: 22)) ?? .distantPast
+        let end = sp.date(from: DateComponents(year: 2018, month: 11, day: 5, hour: 1)) ?? .distantPast
+        let days = ManualEdit.daysCovered(by: TimeRange(start: start, end: end), calendar: sp)
+        let nov3 = sp.startOfDay(for: start)
+        let nov4 = sp.date(from: DateComponents(year: 2018, month: 11, day: 4, hour: 1)) ?? .distantPast
+        let nov5 = sp.startOfDay(for: end)
+        #expect(sp.startOfDay(for: nov4) == nov4)   // the premise: that day really starts at 01:00
+        #expect(days == [nov3, nov4, nov5])
+        // A range that starts on the odd day itself still lists it once, then the next.
+        let fromOdd = ManualEdit.daysCovered(by: TimeRange(start: nov4.addingTimeInterval(3600), end: end), calendar: sp)
+        #expect(fromOdd == [nov4, nov5])
+    }
+
+    @Test func daysCoveredIsNotCappedAtAMonth() {
+        let range = TimeRange(start: at(9), end: cal.date(byAdding: .day, value: 40, to: at(10)) ?? at(10))
+        #expect(ManualEdit.daysCovered(by: range, calendar: cal).count == 41)
+    }
+
+    // MARK: Post-save overlap uses the sheet's event set
+
+    private struct Meeting: Equatable { let id: String; let range: TimeRange }
+
+    @Test func blockingEventsReadsEveryCoveredDayOnceAndKeepsTheViewedDaysOwn() {
+        let d1 = cal.startOfDay(for: day())
+        let d2 = cal.date(byAdding: .day, value: 1, to: d1) ?? d1
+        let evening = Meeting(id: "a", range: TimeRange(start: at(22, on: d1), duration: 1800))
+        let spanning = Meeting(id: "b", range: TimeRange(start: at(23, on: d1), end: at(1, on: d2)))
+        var asked: [Date] = []
+        let found = ManualEdit.blockingEvents(
+            covering: TimeRange(start: at(22, on: d1), end: at(2, on: d2)), viewedDay: d2,
+            viewedEvents: [spanning], calendar: cal,
+            eventsOn: { asked.append($0); return [evening, spanning] },
+            range: \.range, sameEvent: { $0.id == $1.id && $0.range == $1.range })
+        #expect(asked == [d1])                       // the viewed day is not fetched again
+        #expect(found == [spanning, evening])        // viewed first, no duplicate of the spanning event
+    }
+
+    @Test func savingAnOvernightRepairWarnsForAMeetingOnlyTheFirstDayHolds() {
+        let d1 = cal.startOfDay(for: day())
+        let d2 = cal.date(byAdding: .day, value: 1, to: d1) ?? d1
+        let original = TimeRange(start: at(22, on: d1), end: at(1, on: d2))
+        let repaired = TimeRange(start: at(21, on: d1), duration: 3600)          // inside day one
+        let meeting = Meeting(id: "m", range: TimeRange(start: at(21, 30, on: d1), duration: 1800))
+        // Viewed day is day two, whose own contents are empty; day one holds the meeting.
+        let warns = ManualEdit.savedOverlapWarning(
+            original: original, proposed: repaired, viewedDay: d2, viewedEvents: [], calendar: cal,
+            eventsOn: { $0 == d1 ? [meeting] : [] },
+            range: \.range, sameEvent: { $0.id == $1.id && $0.range == $1.range })
+        #expect(warns)
+        // No warning when nothing changed, or when nothing overlaps.
+        let unchanged = ManualEdit.savedOverlapWarning(
+            original: repaired, proposed: repaired, viewedDay: d1, viewedEvents: [meeting], calendar: cal,
+            eventsOn: { _ in [meeting] }, range: \.range, sameEvent: { $0.id == $1.id })
+        let clear = ManualEdit.savedOverlapWarning(
+            original: original, proposed: TimeRange(start: at(18, on: d1), duration: 3600),
+            viewedDay: d2, viewedEvents: [], calendar: cal,
+            eventsOn: { $0 == d1 ? [meeting] : [] }, range: \.range, sameEvent: { $0.id == $1.id })
+        #expect(!unchanged)
+        #expect(!clear)
+    }
+
     @Test func resizeNeedsVerticalIntent() {
         #expect(!ManualEdit.hasVerticalIntent(dx: 12, dy: 0))      // a sideways swipe
         #expect(!ManualEdit.hasVerticalIntent(dx: 10, dy: 3))      // mostly sideways
