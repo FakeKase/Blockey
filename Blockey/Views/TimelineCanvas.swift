@@ -33,6 +33,8 @@ struct TimelineCanvas: View {
     /// candidate slots speak for themselves) and on a day that has passed.
     let openGaps: [TimeRange]
     let armedDuration: TimeInterval?
+    /// The armed task's title, for the free slots' spoken hint. Nil when nothing is armed.
+    var armedTitle: String?
     let now: Date
     let snapMinutes: Int
     let calendar: Calendar
@@ -68,10 +70,23 @@ struct TimelineCanvas: View {
     @State private var drop = DropFeedback()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    /// Already capped at accessibility1 by `TodayView` (on the call, before the empty-day card), so
+    /// the metrics below read the capped size and the grid and the text stop growing together.
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.locale) private var locale
+    /// Which block VoiceOver focus belongs on after a rotor action moves or resizes it.
+    @AccessibilityFocusState private var focusedKey: String?
 
-    private let hourHeight: CGFloat = 64
-    private let gutterWidth: CGFloat = 52
-    private let minimumBlockHeight: CGFloat = 20
+    private var category: UIContentSizeCategory { TimelineMetrics.category(for: typeSize) }
+    private var metrics: TimelineMetrics { TimelineMetrics.make(category: category) }
+    private var hourHeight: CGFloat { metrics.hourHeight }
+    private var minimumBlockHeight: CGFloat { metrics.minimumBlockHeight }
+    private var nowPillHeight: CGFloat { metrics.pillHeight }
+    /// Measured from the 24 labels and the pill, never a scaled constant (spec 2.4).
+    private var gutter: GutterMeasure.Choice {
+        GutterMeasure.choose(locale: locale, calendar: calendar, category: category)
+    }
+    private var gutterWidth: CGFloat { gutter.width }
 
     private struct DragState: Equatable {
         enum Mode { case move, resize }
@@ -166,9 +181,14 @@ struct TimelineCanvas: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(ColorRole.canvas.color)
                     }
+                    // Room above the first hour for half the now pill and the first label, which
+                    // hangs above its rule. Outside the grid, so `y(for:)` does not move.
+                    Color.clear.frame(height: metrics.topInset)
                     // The zones and overlays hang off the grid, not the stack, so the header
-                    // does not shift their geometry.
+                    // does not shift their geometry. The grid is hidden from VoiceOver BEFORE the
+                    // overlay is attached: after it, the modifier would hide the overlay's items.
                     hourGrid
+                        .accessibilityHidden(true)
                         .background(alignment: .topLeading) { zones }
                         .overlay(alignment: .topLeading) { overlays }
                 }
@@ -209,11 +229,11 @@ struct TimelineCanvas: View {
         VStack(spacing: 0) {
             ForEach(hourMarks, id: \.self) { mark in
                 HStack(alignment: .top, spacing: 8) {
-                    Text(mark, format: .dateTime.hour())
+                    hourLabel(mark)
                         .typeRole(.micro)
                         .foregroundStyle(ColorRole.inkSecondary.color)
                         .frame(width: gutterWidth - 8, alignment: .trailing)
-                        .offset(y: -5)
+                        .offset(y: -metrics.labelHang)
                         // The now pill sits in the gutter and would sit on top of this label.
                         .opacity(isUnderNowPill(mark) ? 0 : 1)
                     Rectangle()
@@ -226,18 +246,41 @@ struct TimelineCanvas: View {
         }
     }
 
+    /// One hour label in the form `GutterMeasure` chose, so it never truncates: one line, two lines
+    /// for a 12 hour clock that is too wide, or one line scaled down. Never an ellipsis.
+    @ViewBuilder
+    private func hourLabel(_ mark: Date) -> some View {
+        let labels = gutter.labels
+        let hour = calendar.component(.hour, from: mark)
+        let text = labels.indices.contains(hour) ? labels[hour] : ""
+        switch gutter.form {
+        case .single:
+            Text(text).lineLimit(1)
+        case .stacked:
+            Text(text).lineLimit(2).multilineTextAlignment(.trailing)
+        case .scaled(let factor):
+            Text(text).lineLimit(1).minimumScaleFactor(factor)
+        }
+    }
+
     /// Whether the now pill would cover this hour's label. The pill is the more useful of the two
     /// for the quarter hour either side of an hour, and the rule next to the label stays.
     private func isUnderNowPill(_ mark: Date) -> Bool {
-        visible.contains(now) && Self.pillCoversLabel(hourY: y(for: mark), nowY: y(for: now))
+        visible.contains(now) && Self.pillCoversLabel(hourY: y(for: mark), nowY: y(for: now),
+                                                      pillHeight: nowPillHeight,
+                                                      clearance: metrics.pillClearance)
     }
 
     /// The pure rule behind `isUnderNowPill`: within 16pt of the hour (15 minutes at 64pt an hour,
     /// not the ten the comment above once said). The label hangs 5pt above its rule and is about
     /// 13pt tall, the pill is 20pt centred on the now-line, so they overlap from 18pt before the
     /// hour to 15pt after it; 16 is the symmetric value that hides the label whenever they touch.
-    static func pillCoversLabel(hourY: CGFloat, nowY: CGFloat) -> Bool {
-        abs(hourY - nowY) < nowPillHeight / 2 + 6
+    ///
+    /// The pill height and the clearance scale with the text, so the rule takes them as inputs:
+    /// the quarter hour either side of an hour is 16 pt at default and scales with `hourHeight`.
+    static func pillCoversLabel(hourY: CGFloat, nowY: CGFloat,
+                                pillHeight: CGFloat = basePillHeight, clearance: CGFloat = 6) -> Bool {
+        abs(hourY - nowY) < pillHeight / 2 + clearance
     }
 
     /// The two planning zones, painted under the hour rules so the rules stay visible in both.
@@ -273,6 +316,10 @@ struct TimelineCanvas: View {
                 scheduleLayer(width: contentWidth)
                 nowIndicator(width: geo.size.width)
             }
+            // One container for the day's items, so `accessibilitySortPriority` orders them among
+            // themselves and not against the header's controls. Unverified without VoiceOver; the
+            // fallback if the order is wrong on the phone is `accessibilityChildren` (spec 4.1).
+            .accessibilityElement(children: .contain)
         }
     }
 
@@ -312,19 +359,22 @@ struct TimelineCanvas: View {
                 .frame(width: width - 8, height: max(minimumBlockHeight, height(for: gap)))
                 .offset(x: gutterWidth + 4, y: y(for: gap.start))
                 .accessibilityElement()
-                .accessibilityLabel("Free slot")
-                .accessibilityValue("\(PlanCopy.timeText(gap.start)) to \(PlanCopy.timeText(gap.end))")
-                .accessibilityHint("Opens the new block form")
+                .accessibilityLabel(TimelineSpeech.freeSlotLabel(minutes: Int(gap.duration / 60)))
+                .accessibilityValue(TimelineSpeech.freeSlotValue(range: gap, calendar: calendar, locale: speechLocale))
+                .accessibilityHint(TimelineSpeech.freeSlotHint(armedTitle: nil))
                 .accessibilityAddTraits(.isButton)
-                .accessibilitySortPriority(readingPriority(gap.start))
+                .accessibilitySortPriority(readingPriority(gap.start, kind: .freeSlot))
                 .accessibilityAction { onTapFreeTime(gap.start) }
         }
     }
 
-    /// Larger reads first, so earlier is larger.
-    private func readingPriority(_ start: Date) -> Double {
-        -start.timeIntervalSince(visible.start)
+    /// Larger reads first, so earlier is larger; ties break meeting, block, slot, then column.
+    private func readingPriority(_ start: Date, kind: TimelineSpeech.ReadingKind, column: Int = 0) -> Double {
+        TimelineSpeech.readingPriority(start: start, visibleStart: visible.start, kind: kind, column: column)
     }
+
+    /// Spoken times follow the phone's 12 or 24 hour setting.
+    private var speechLocale: Locale { .autoupdatingCurrent }
 
     private func gapLayer(width: CGFloat) -> some View {
         ForEach(candidateGaps, id: \.start) { gap in
@@ -361,10 +411,11 @@ struct TimelineCanvas: View {
                 .offset(x: gutterWidth + 4, y: y(for: gap.start))
                 .contentShape(Rectangle())
                 .accessibilityElement()
-                .accessibilityLabel("Free slot")
-                .accessibilityValue(Text(gap.start, format: .dateTime.hour().minute()))
+                .accessibilityLabel(TimelineSpeech.freeSlotLabel(minutes: Int(gap.duration / 60)))
+                .accessibilityValue(TimelineSpeech.freeSlotValue(range: gap, calendar: calendar, locale: speechLocale))
+                .accessibilityHint(TimelineSpeech.freeSlotHint(armedTitle: armedTitle))
                 .accessibilityAddTraits(.isButton)
-                .accessibilitySortPriority(readingPriority(gap.start))
+                .accessibilitySortPriority(readingPriority(gap.start, kind: .freeSlot))
                 .accessibilityAction {
                     onPlace(DaySchedule.snap(gap.start, toMinutes: snapMinutes, calendar: calendar))
                 }
@@ -389,27 +440,41 @@ struct TimelineCanvas: View {
     /// Laying them out separately would let a block dragged over a meeting draw
     /// on top of it — the two must compete for the same horizontal space to
     /// stay readable, exactly as they would in Calendar.
+    /// A block with the key its view identity and VoiceOver focus ride on (`Block.stableKeys`).
+    private struct Keyed {
+        let block: Block
+        let key: String
+    }
+
     private func scheduleLayer(width: CGFloat) -> some View {
-        ForEach(TimelineLayout.columns(for: fixed + blocks, range: \.range), id: \.item.id) { placed in
-            let item = placed.item
+        let all = fixed + blocks
+        let keyed = zip(all, Block.stableKeys(for: all)).map { Keyed(block: $0, key: $1) }
+        // A 15 minute minimum footprint: a 5 minute meeting is drawn a quarter hour tall, and the
+        // full-width block that follows it must not cover its title.
+        let columns = TimelineLayout.columns(for: keyed, range: \.block.range, minimumDuration: 15 * 60)
+        return ForEach(columns, id: \.item.key) { placed in
+            let item = placed.item.block
             let slot = columnFrame(placed: placed, width: width)
 
             Group {
                 if item.isFixed {
                     let chipHeight = max(minimumBlockHeight, height(for: item.range))
-                    FixedEventChip(block: item, availableHeight: chipHeight)
+                    FixedEventChip(block: item, availableHeight: chipHeight, metrics: metrics,
+                                   calendar: calendar, locale: speechLocale)
                         .frame(width: slot.width, height: drawnHeight(chipHeight), alignment: .top)
                         .clipped()
                         .offset(x: gutterWidth + slot.x, y: y(for: item.range.start))
                 } else {
-                    blockView(item, slot: slot)
+                    blockView(item, key: placed.item.key, slot: slot)
                 }
             }
-            .accessibilitySortPriority(readingPriority(item.range.start))
+            .accessibilitySortPriority(readingPriority(item.range.start,
+                                                        kind: item.isFixed ? .meeting : .block,
+                                                        column: placed.column))
         }
     }
 
-    private func blockView(_ block: Block, slot: (x: CGFloat, width: CGFloat)) -> some View {
+    private func blockView(_ block: Block, key: String, slot: (x: CGFloat, width: CGFloat)) -> some View {
         let isDragging = drag?.id == block.id
         let isMoving = isDragging && drag?.mode == .move
         let isResizing = isDragging && drag?.mode == .resize
@@ -430,7 +495,8 @@ struct TimelineCanvas: View {
         return BlockChip(block: block, availableHeight: chipHeight,
                          displayRange: liveRange,
                          overlaps: meetings,
-                         reservesStrip: showsGrabber || marked)
+                         reservesStrip: showsGrabber || marked,
+                         metrics: metrics, calendar: calendar, locale: speechLocale)
             .frame(width: slot.width, height: drawn, alignment: .top)
             // The invariant: a block never draws outside the time it occupies.
             // Content that cannot fit is cut off rather than allowed to spill
@@ -466,6 +532,10 @@ struct TimelineCanvas: View {
             // occurrence, so dragging this one would rewrite a different one. A block that
             // already crosses midnight is not draggable either.
             .gesture(moveGesture(for: block), isEnabled: canMoveOrResize(block))
+            .modifier(RotorNudges(enabled: canMoveOrResize(block) && armedDuration == nil,
+                                  focusKey: key, focus: $focusedKey) { action in
+                self.nudge(action, block: block, key: key)
+            })
     }
 
     /// What a chip draws, one hairline short of the time it earns.
@@ -477,14 +547,15 @@ struct TimelineCanvas: View {
     /// drawn height, which is 1pt under the time it covers.
     private func drawnHeight(_ earned: CGFloat) -> CGFloat { earned - Stroke.hairline }
 
-    private func columnFrame(placed: TimelineLayout.Placed<Block>, width: CGFloat) -> (x: CGFloat, width: CGFloat) {
+    private func columnFrame<T>(placed: TimelineLayout.Placed<T>, width: CGFloat) -> (x: CGFloat, width: CGFloat) {
         let inset: CGFloat = 4
         let usable = width - inset * 2
         let columnWidth = usable / CGFloat(placed.columnCount)
         return (inset + columnWidth * CGFloat(placed.column), columnWidth - 2)
     }
 
-    static let nowPillHeight: CGFloat = 20
+    /// The pill at the default size; the canvas uses `TimelineMetrics.pillHeight`.
+    static let basePillHeight: CGFloat = 20
 
     /// The now-line in `destructive`, with the time in a pill in the gutter. Red is for "this is
     /// happening" and for errors only; no category and no accent is red, so it cannot be mistaken
@@ -496,13 +567,11 @@ struct TimelineCanvas: View {
                 HStack(spacing: 0) {
                     Text(NowPillText.string(for: now, calendar: calendar))
                         .typeRole(.micro)
-                        // Past accessibility1 the pill would outgrow the 52pt gutter.
-                        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                         .foregroundStyle(ColorRole.onAccent.color)
                         .padding(.horizontal, Spacing.xxs)
-                        .frame(height: Self.nowPillHeight)
+                        .frame(height: nowPillHeight)
                         .background(ColorRole.destructive.color, in: Capsule())
                         .frame(width: gutterWidth - 4, alignment: .trailing)
                     Circle()
@@ -512,10 +581,14 @@ struct TimelineCanvas: View {
                         .fill(ColorRole.destructive.color)
                         .frame(height: Stroke.emphasis)
                 }
-                .frame(width: width, height: Self.nowPillHeight, alignment: .leading)
-                .offset(x: 0, y: y(for: now) - Self.nowPillHeight / 2)
+                .frame(width: width, height: nowPillHeight, alignment: .leading)
+                .offset(x: 0, y: y(for: now) - nowPillHeight / 2)
                 .allowsHitTesting(false)
-                .accessibilityHidden(true)
+                // One element, in time order among the items: "Now, 2:41 PM".
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(TimelineSpeech.nowLabel)
+                .accessibilityValue(TimelineSpeech.nowValue(now, calendar: calendar, locale: speechLocale))
+                .accessibilitySortPriority(readingPriority(now, kind: .now))
             }
         }
     }
@@ -530,14 +603,48 @@ struct TimelineCanvas: View {
     /// The one commit path for a drag and a resize. The range was already held inside the day
     /// by `ManualEdit`; this asks the gate once more, because the gate is the rule and the
     /// clamps are only how the gesture stays inside it.
-    private func commit(_ block: Block, to proposed: TimeRange) {
+    ///
+    /// Returns whether the write happened. A drag ignores it; the rotor announces on it.
+    @discardableResult
+    private func commit(_ block: Block, to proposed: TimeRange) -> Bool {
         guard proposed != block.range,
               !ManualEdit.crossesMidnightByEdit(original: block.range, proposed: proposed, calendar: calendar)
-        else { return }
+        else { return false }
         // Feedback follows the write: a failed one has already given the error feedback and must
         // not also give the drop.
-        guard onMove(block, proposed) else { return }
+        guard onMove(block, proposed) else { return false }
         drop = DropFeedback(id: drop.id + 1, overlapsMeeting: !overlappingMeetings(proposed).isEmpty)
+        return true
+    }
+
+    /// One VoiceOver rotor action: the same `ManualEdit` rules as the sheet and the same `commit`
+    /// as a drag, so the haptic, the midnight gate and the error banner are shared. A refusal never
+    /// reaches `onMove`; a failed write has already shown its own banner, so it says nothing more.
+    private func nudge(_ action: AccessibilityNudge, block: Block, key: String) {
+        switch ManualEdit.nudge(action, original: block.range, calendar: calendar) {
+        case .refused(let reason):
+            Self.announce(TimelineSpeech.refusal(reason, for: action))
+        case .changed(let proposed):
+            guard commit(block, to: proposed) else { return }
+            let meetings = overlappingMeetings(proposed).map { OverlapCopy.Meeting(title: $0.title, range: $0.range) }
+            switch action {
+            case .earlier, .later:
+                Self.announce(TimelineSpeech.moved(to: proposed, overlaps: meetings,
+                                                   calendar: calendar, locale: speechLocale))
+            case .longer, .shorter:
+                Self.announce(TimelineSpeech.lengthChanged(to: proposed, overlaps: meetings,
+                                                           calendar: calendar, locale: speechLocale))
+            }
+            // The write reloaded the day synchronously; put focus back on the same block next turn.
+            DispatchQueue.main.async { focusedKey = key }
+        }
+    }
+
+    /// High priority, so the value change that follows a successful move does not cut it off.
+    private static func announce(_ text: String) {
+        var spoken = AttributedString(text)
+        spoken.accessibilitySpeechAnnouncementPriority = .high
+        AccessibilityNotification.Announcement(spoken).post()
     }
 
     /// Long-press to pick a block up, then drag.
@@ -625,6 +732,28 @@ struct TimelineCanvas: View {
                         commit(block, to: proposed)
                     }
             )
+    }
+}
+
+/// The four VoiceOver rotor actions on a block, and the focus key that keeps VoiceOver on it
+/// after it moves. Its own modifier so `TimelineCanvas.body` stays cheap to type-check, as
+/// `DragHaptics` does. Only an editable block gets the actions (spec 5.1).
+private struct RotorNudges: ViewModifier {
+    let enabled: Bool
+    let focusKey: String
+    var focus: AccessibilityFocusState<String?>.Binding
+    let perform: (AccessibilityNudge) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityFocused(focus, equals: focusKey)
+            .accessibilityActions {
+                if enabled {
+                    ForEach(AccessibilityNudge.allCases, id: \.self) { action in
+                        Button { perform(action) } label: { Text(verbatim: TimelineSpeech.actionName(action)) }
+                    }
+                }
+            }
     }
 }
 
@@ -732,8 +861,8 @@ enum ChipDensity {
         }
     }
 
-    /// At the default size's line heights, for callers that have not measured yet. E4's view
-    /// step passes the measured lines at the capped size instead.
+    /// At the conservative `ChipLines.standard`, for callers that have not measured. The canvas
+    /// passes the measured lines at the capped size instead.
     init(height: CGFloat) {
         self.init(height: height, lines: .standard)
     }
@@ -763,10 +892,14 @@ private struct BlockChip: View {
     var overlaps: [OverlapCopy.Meeting] = []
     /// Reserve the 28 pt trailing strip for the grabber and the marker (see `TimelineCanvas.Strip`).
     var reservesStrip = false
+    /// The canvas's scaled metrics, so the chip chooses its density from measured lines.
+    var metrics: TimelineMetrics
+    var calendar: Calendar
+    var locale: Locale
 
     @Environment(\.categoryCatalog) private var catalog
 
-    private var density: ChipDensity { ChipDensity(height: availableHeight) }
+    private var density: ChipDensity { ChipDensity(height: availableHeight, lines: metrics.lines) }
 
     var body: some View {
         let style = catalog.style(block.categorySlug)
@@ -774,7 +907,7 @@ private struct BlockChip: View {
             RoundedRectangle(cornerRadius: Radius.spine)
                 .fill(style.spine)
                 .frame(width: Stroke.spineWidth)
-            ChipMarkView(mark: .forBlock(style: style, isDone: isDone), density: density)
+            ChipMarkView(mark: .forBlock(style: style, isDone: isDone), density: density, metrics: metrics)
             content
         }
         .padding(.vertical, density.verticalInset)
@@ -787,14 +920,15 @@ private struct BlockChip: View {
         .overlay(RoundedRectangle(cornerRadius: Radius.chip)
             .strokeBorder(style.border, lineWidth: Stroke.hairline))
         .clipShape(RoundedRectangle(cornerRadius: Radius.chip))
-        // Past accessibility1 a subheadline outgrows even an hour-long block, and
-        // a timeline of clipped titles is worse than one of slightly small
-        // ones. Capped here only; every other screen scales all the way.
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        // No cap here: the canvas stops at accessibility1 once, on the call in `TodayView`.
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(block.title), \(style.title)\(isDone ? ", done" : "")")
-        // The marker's spoken form: the time, then what it overlaps.
-        .accessibilityValue(timeRangeText(displayRange) + OverlapCopy.spokenSuffix(overlaps))
+        .accessibilityLabel(TimelineSpeech.blockLabel(title: block.title, categoryTitle: style.title, isDone: isDone))
+        // The time, what it overlaps, then the lock. The live range, so a drag speaks what it shows.
+        .accessibilityValue(TimelineSpeech.blockValue(range: displayRange, overlaps: overlaps,
+                                                      isEditable: block.isEditable,
+                                                      calendar: calendar, locale: locale))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Opens the block to edit it")
     }
 
     @ViewBuilder
@@ -802,7 +936,8 @@ private struct BlockChip: View {
         switch density {
         case .full:
             VStack(alignment: .leading, spacing: 0) {
-                title(role: .chipTitle, lineLimit: 2)
+                // A second title line only when the time still fits beneath it.
+                title(role: .chipTitle, lineLimit: metrics.lines.titleLineLimit(height: availableHeight))
                 time
             }
             Spacer(minLength: 0)
@@ -839,12 +974,15 @@ private struct BlockChip: View {
 private struct FixedEventChip: View {
     let block: Block
     var availableHeight: CGFloat
+    var metrics: TimelineMetrics
+    var calendar: Calendar
+    var locale: Locale
 
-    private var density: ChipDensity { ChipDensity(height: availableHeight) }
+    private var density: ChipDensity { ChipDensity(height: availableHeight, lines: metrics.lines) }
 
     var body: some View {
         HStack(alignment: density == .full ? .top : .center, spacing: Spacing.xxs) {
-            ChipMarkView(mark: .lock, density: density)
+            ChipMarkView(mark: .lock, density: density, metrics: metrics)
             content
         }
         .padding(.vertical, density.verticalInset)
@@ -861,10 +999,10 @@ private struct FixedEventChip: View {
                               style: StrokeStyle(lineWidth: Stroke.hairline, dash: [3, 3]))
         )
         .clipShape(RoundedRectangle(cornerRadius: Radius.chip))
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(block.title), meeting, not movable")
-        .accessibilityValue(timeRangeText(block.range))
+        // "Standup, meeting" then "9:30 to 10 AM, not movable": the lock is last, as the plan reads.
+        .accessibilityLabel(TimelineSpeech.meetingLabel(title: block.title))
+        .accessibilityValue(TimelineSpeech.meetingValue(range: block.range, calendar: calendar, locale: locale))
     }
 
     @ViewBuilder
@@ -872,7 +1010,7 @@ private struct FixedEventChip: View {
         switch density {
         case .full:
             VStack(alignment: .leading, spacing: 0) {
-                title(role: .chipTitle, lineLimit: 2)
+                title(role: .chipTitle, lineLimit: metrics.lines.titleLineLimit(height: availableHeight))
                 time
             }
             Spacer(minLength: 0)

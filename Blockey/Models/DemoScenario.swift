@@ -257,6 +257,13 @@ enum DemoScenario {
         ProcessInfo.processInfo.arguments.contains("-blockeyEvening")
     }
 
+    /// `-blockeyBoundary` seeds afternoon blocks of 15, 25, 27, 30, 40, 45 and 60 minutes, the
+    /// lengths either side of the chip-density thresholds, with descenders and one Thai title, so
+    /// a screenshot can show whether the measured line heights clip real text (E4 #14).
+    static var wantsBoundary: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeyBoundary")
+    }
+
     /// `-blockeyUndoExercise` runs `exerciseUndo` against the real `CalendarService`.
     static var wantsUndoExercise: Bool {
         ProcessInfo.processInfo.arguments.contains("-blockeyUndoExercise")
@@ -429,6 +436,26 @@ enum DemoScenario {
                 ("Vitamins",       22 * 60 + 30,  15, .health)
             ]
             for (title, startMinute, minutes, category) in evening {
+                let start = DaySchedule.timeOfDay(startMinute, on: date)
+                _ = try? calendars.createBlock(title: title,
+                                               range: TimeRange(start: start,
+                                                                duration: TimeInterval(minutes * 60)),
+                                               categorySlug: category.rawValue)
+            }
+        }
+
+        if wantsBoundary {
+            let boundary: [(String, Int, Int, BlockCategory)] = [
+                ("Gyp jumpy", 12 * 60,           25, .deepWork),
+                ("อ่านหนังสือ", 12 * 60 + 30,     27, .rest),
+                ("Quick typography", 13 * 60,    40, .health),
+                ("Pay gypsy", 13 * 60 + 45,      15, .deepWork),
+                ("Gym yoga jqy", 14 * 60 + 30,   30, .health),
+                ("Typography gyp jqy", 15 * 60 + 5, 45, .rest),
+                ("Deep jumpy gyp", 17 * 60,      60, .deepWork),
+                ("ทบทวนบทเรียน", 18 * 60 + 10,    15, .rest)
+            ]
+            for (title, startMinute, minutes, category) in boundary {
                 let start = DaySchedule.timeOfDay(startMinute, on: date)
                 _ = try? calendars.createBlock(title: title,
                                                range: TimeRange(start: start,

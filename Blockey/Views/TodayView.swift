@@ -444,8 +444,14 @@ struct TodayView: View {
     /// navigation bar, directly under the status bar clock (see `toolbarContent`), so this line
     /// is only the title again.
     private var titleLine: some View {
-        Text(isToday ? "Today" : selectedDate.formatted(.dateTime.weekday(.wide)))
+        let day = isToday ? "Today" : selectedDate.formatted(.dateTime.weekday(.wide))
+        return Text(day)
             .typeRole(.dayTitle)
+            // Stand-in until E5b (#29) builds the adjustable day element: the title carries the
+            // spoken summary and the visual summary row is hidden, so there is one stop either way.
+            .accessibilityLabel(day)
+            .accessibilityValue(TimelineSpeech.spokenSummary(summaryLine))
+            .accessibilityAddTraits(.isHeader)
     }
 
     /// Not a button. Colour is never the only signal: the symbol and the words differ by state.
@@ -534,6 +540,7 @@ struct TodayView: View {
                 Text(summaryLine)
                     .typeRole(.supporting)
                     .lineLimit(2)
+                    .accessibilityHidden(true)
             }
             Spacer()
 
@@ -558,6 +565,7 @@ struct TodayView: View {
             Text(summaryLine)
                 .typeRole(.supporting)
                 .lineLimit(nil)
+                .accessibilityHidden(true)
                 // Without this the stack clamps the text before it wraps, as the streak and the
                 // banner already guard against.
                 .fixedSize(horizontal: false, vertical: true)
@@ -648,10 +656,14 @@ struct TodayView: View {
             Image(systemName: "calendar").font(.footnote)
             Text(contents.allDay.map(\.title).joined(separator: " · "))
                 .typeRole(.supporting)
-                .lineLimit(1)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
             Spacer()
         }
         .foregroundStyle(ColorRole.inkSecondary.color)
+        // One element: "All day, Holiday and Exam week". The icon says nothing a listener needs.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(TimelineSpeech.allDayLabel)
+        .accessibilityValue(TimelineSpeech.allDayValue(titles: contents.allDay.map(\.title)))
         .padding(.horizontal, Spacing.pageMargin)
         .padding(.bottom, Spacing.xs)
     }
@@ -672,6 +684,7 @@ struct TodayView: View {
             // The candidate slots speak for themselves while armed.
             openGaps: armedTask == nil && !isPastDay ? openGaps : [],
             armedDuration: armedTask?.duration,
+            armedTitle: armedTask?.title,
             now: now,
             snapMinutes: snapMinutes,
             calendar: calendar,
@@ -687,6 +700,12 @@ struct TodayView: View {
                 return perform { try calendars.update(block, range: range) }
             }
         )
+        // Canvas text and the geometry that holds it stop growing at accessibility1 (tokens section
+        // 1, E4 owner decision). Applied once, here on the call, so the canvas reads the capped
+        // size from the environment and the grid and the text cap together; past it the block
+        // sheet and VoiceOver carry the reading. Before `emptyDayCard` on purpose: the card, the
+        // sheets and the action area keep scaling to accessibility5.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .overlay { emptyDayCard }
     }
 

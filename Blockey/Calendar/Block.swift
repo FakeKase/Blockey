@@ -121,6 +121,32 @@ struct Block: Identifiable, Equatable, Sendable {
     }
 }
 
+extension Block {
+    /// A key per item that survives a time edit, parallel to `items`.
+    ///
+    /// `id` is EventKit's identifier, which CLAUDE.md says is not stable across every edit; the
+    /// token's uuid is. The token is user-editable from Calendar.app and a duplicated event may
+    /// copy the whole url, so the uuid is used only when it is unique among `items`. A shared key
+    /// would make a `ForEach` drop one chip, which is a hidden block, and confuse the focus state.
+    /// A fixed event, a tokenless block and a shared uuid all fall back to `id`.
+    static func stableKeys(for items: [Block]) -> [String] {
+        var counts: [UUID: Int] = [:]
+        for item in items { if let uuid = item.token?.id { counts[uuid, default: 0] += 1 } }
+        let keys = items.map { item -> String in
+            if let uuid = item.token?.id, counts[uuid] == 1 { return uuid.uuidString }
+            return item.id
+        }
+        // Occurrences of one repeating event share an EventKit identifier, so even the fallback can
+        // repeat; a second chip with the same key would be dropped by `ForEach`, hiding a meeting.
+        var seen: [String: Int] = [:]
+        return keys.map { key in
+            let n = seen[key, default: 0]
+            seen[key] = n + 1
+            return n == 0 ? key : "\(key)#\(n)"
+        }
+    }
+}
+
 /// Everything on screen for one day, already split into the two things the
 /// timeline treats differently.
 struct DayContents: Equatable, Sendable {

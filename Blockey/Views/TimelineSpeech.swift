@@ -102,6 +102,32 @@ enum TimelineSpeech {
             + (isEditable ? "" : ", not movable")
     }
 
+    // MARK: Header and all-day
+
+    /// The day header's summary for VoiceOver: " · " becomes ", " and the shorthand is spelled out
+    /// ("4h free" reads as "4 h", "45 min free" as "min").
+    static func spokenSummary(_ visual: String) -> String {
+        var text = visual.replacingOccurrences(of: " · ", with: ", ")
+        if let hours = text.range(of: #"(\d+)h free"#, options: .regularExpression) {
+            let match = String(text[hours])
+            let count = Int(match.prefix { $0.isNumber }) ?? 0
+            text.replaceSubrange(hours, with: "\(count) \(count == 1 ? "hour" : "hours") free")
+        }
+        if let minutes = text.range(of: #"(\d+) min free"#, options: .regularExpression) {
+            let match = String(text[minutes])
+            let count = Int(match.prefix { $0.isNumber }) ?? 0
+            text.replaceSubrange(minutes, with: "\(count) \(count == 1 ? "minute" : "minutes") free")
+        }
+        return text
+    }
+
+    static let allDayLabel = "All day"
+
+    /// "Holiday", or "Holiday and Exam week": a localised list, so the "and" follows the language.
+    static func allDayValue(titles: [String]) -> String {
+        ListFormatter.localizedString(byJoining: titles.map(spokenTitle))
+    }
+
     // MARK: Free slot and now
 
     static func freeSlotLabel(minutes: Int) -> String { "Free slot, \(SpokenDuration.text(minutes: minutes))" }
@@ -123,6 +149,17 @@ enum TimelineSpeech {
     }
 
     // MARK: Rotor results
+
+    /// The rotor's action names, in the order they are offered.
+    static func actionName(_ nudge: AccessibilityNudge) -> String {
+        let step = ManualEdit.nudgeMinutes
+        switch nudge {
+        case .earlier: return "Move \(step) minutes earlier"
+        case .later:   return "Move \(step) minutes later"
+        case .longer:  return "Make \(step) minutes longer"
+        case .shorter: return "Make \(step) minutes shorter"
+        }
+    }
 
     static func moved(to span: TimeRange, overlaps: [OverlapCopy.Meeting], calendar: Calendar, locale: Locale) -> String {
         "Moved to \(range(span, calendar: calendar, locale: locale))" + OverlapCopy.spokenSuffix(overlaps)

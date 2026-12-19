@@ -3,8 +3,8 @@ import SwiftUI
 /// The thirteen type roles from `docs/design-tokens.md` section 1.
 ///
 /// Every role is an SF text style, so Dynamic Type works with no extra code and none uses a fixed
-/// point size. The canvas cap (`...accessibility1`) is applied once on the timeline container by
-/// Story 4, not per role.
+/// point size. The canvas cap (`...accessibility1`) is applied once, on the `TimelineCanvas(...)` call in
+/// `TodayView` (E4), so the canvas geometry caps with the text. It is not per role.
 ///
 /// The old small text style is retired: every view maps to one of these roles (E7 finished the sweep).
 enum TypeRole: CaseIterable, Sendable {

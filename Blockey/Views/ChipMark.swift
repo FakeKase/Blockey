@@ -26,6 +26,8 @@ enum ChipMark: Equatable {
 struct ChipMarkView: View {
     let mark: ChipMark
     let density: ChipDensity
+    /// The slot scales with the text (`TimelineMetrics`), so a scaled emoji cannot overlap the title.
+    let metrics: TimelineMetrics
 
     /// The lock is `.caption2` at every density (spec 1.4): it is a quiet mark, not a glyph that
     /// stands in for the category, so it does not grow with the title.
@@ -33,7 +35,7 @@ struct ChipMarkView: View {
         if mark == .lock || density == .titleOnly { return .caption2 }
         return .subheadline
     }
-    private var slot: CGFloat { density == .titleOnly ? 16 : 20 }
+    private var slot: CGFloat { density == .titleOnly ? metrics.glyphSlotCompact : metrics.glyphSlot }
 
     var body: some View {
         content
