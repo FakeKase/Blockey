@@ -119,6 +119,15 @@ struct NewBlockSummaryTests {
         #expect(NewBlockSummary.newMeetings(shown: [a], fresh: [sameTitleOtherDay]) == [sameTitleOtherDay])
     }
 
+    @Test("Identical meetings are counted, so an extra copy is new")
+    func newMeetingsMultiset() {
+        let a = meeting("Standup", 13, 0, 14, 0)
+        #expect(NewBlockSummary.newMeetings(shown: [a], fresh: [a, a]) == [a])
+        #expect(NewBlockSummary.newMeetings(shown: [a, a], fresh: [a, a]) == [])
+        #expect(NewBlockSummary.newMeetings(shown: [a, a], fresh: [a]) == [])
+        #expect(NewBlockSummary.newMeetings(shown: [], fresh: [a, a]) == [a, a])
+    }
+
     @Test("No em dash or hyphen form of the overlap line")
     func noDashes() {
         let line = NewBlockSummary.overlapLine([meeting("Client call", 13, 0, 14, 0)]) ?? ""

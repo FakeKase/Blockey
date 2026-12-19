@@ -44,6 +44,11 @@ struct TimelineCanvas: View {
     /// A tap on empty timeline, as the time under the finger. The caller decides whether that
     /// opens anything: this view knows geometry, not rules.
     var onTapFreeTime: (Date) -> Void
+    /// The block the New block page just added: scroll it into view, give it a brief highlight,
+    /// then call `onFocusHandled`. Nil is the usual state. This is the one canvas input that
+    /// scrolls to a block; it must be the last scroll write after a reload (docs/ui-spec-new-block.md 1.7).
+    var focusBlockID: Block.ID?
+    var onFocusHandled: () -> Void = {}
     /// Writes a drag or a resize. Returns whether the write happened, so the drop haptic fires
     /// only for an edit that saved; a refused or failed write gives the error feedback alone.
     var onMove: (Block, TimeRange) -> Bool
@@ -76,6 +81,22 @@ struct TimelineCanvas: View {
     @Environment(\.locale) private var locale
     /// Which block VoiceOver focus belongs on after a rotor action moves or resizes it.
     @AccessibilityFocusState private var focusedKey: String?
+
+    /// The scroll position, kept in a reference so reading it each frame never redraws the canvas.
+    private final class ScrollProbe {
+        var offset: CGFloat = 0
+        var height: CGFloat = 0
+        /// What covers the scroll view's edges (the bottom bar, a banner): not visible time.
+        var insetTop: CGFloat = 0
+        var insetBottom: CGFloat = 0
+    }
+    @State private var probe = ScrollProbe()
+    /// Only the focus scroll writes it: a scroll to a block needs an exact offset, which an hour
+    /// anchor cannot give when the block is before the first hour mark.
+    @State private var scrollPosition = ScrollPosition()
+    /// The block drawn with the highlight, and how strongly (0 to 1).
+    @State private var highlightID: Block.ID?
+    @State private var highlightAmount: Double = 0
 
     private var category: UIContentSizeCategory { TimelineMetrics.category(for: typeSize) }
     private var metrics: TimelineMetrics { TimelineMetrics.make(category: category) }
@@ -197,8 +218,17 @@ struct TimelineCanvas: View {
             // Under the scroll content, so the runway below the day is a token surface too
             // rather than the system background (which is pure black in dark mode, D7).
             .background(ColorRole.timelineOut.color)
+            .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y }) { _, y in probe.offset = y }
+            .onScrollGeometryChange(for: CGFloat.self, of: { $0.containerSize.height }) { _, h in probe.height = h }
+            .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentInsets.top }) { _, v in probe.insetTop = v }
+            .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentInsets.bottom }) { _, v in probe.insetBottom = v }
+            .scrollPosition($scrollPosition)
             .onAppear { scrollToNow(proxy, animated: false) }
-            .onChange(of: visible) { _, _ in scrollToNow(proxy, animated: true) }
+            // A new block outside the old range grows `visible`; the focus scroll must win.
+            .onChange(of: visible) { _, _ in
+                if focusBlockID == nil { scrollToNow(proxy, animated: true) }
+            }
+            .task(id: focusBlockID) { await focus(on: focusBlockID, proxy: proxy) }
             // A cancelled gesture never calls onEnded, so a lift could outlive backgrounding.
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { dragState = nil }
@@ -212,6 +242,45 @@ struct TimelineCanvas: View {
             }
             .modifier(DragHaptics(pickedUp: drag?.id, proposed: drag?.proposed, drop: drop))
         }
+    }
+
+    /// Scroll to the new block (only if it is not already fully on screen, with the hour before it
+    /// above it), then flash it: 0.2 s in, 0.8 s hold, 0.2 s out; no fade under Reduce Motion.
+    ///
+    /// A newer focus cancels this task. `sleep` throws on cancel, so every wait returns instead of
+    /// carrying on: the cleanup below must not clear the newer block's highlight or its host id.
+    private func focus(on id: Block.ID?, proxy: ScrollViewProxy) async {
+        guard let id else { return }
+        guard let block = blocks.first(where: { $0.id == id }) else { onFocusHandled(); return }
+        // The header scrolls with the day at accessibility sizes, which moves the grid by an
+        // amount this view does not know: scroll anyway there.
+        let top = metrics.topInset + y(for: block.range.start)
+        let bottom = top + height(for: block.range)
+        // Only the band the bars leave uncovered counts: a block under the bottom bar is off screen.
+        let bandTop = probe.offset + probe.insetTop
+        let bandBottom = probe.offset + probe.height - probe.insetBottom
+        let onScreen = header == nil && probe.height > 0 && top >= bandTop && bottom <= bandBottom
+        if !onScreen {
+            let animation: Animation? = reduceMotion ? nil : .easeInOut(duration: 0.25)
+            if header == nil {
+                // The hour before the block at the top, never above the start of the day.
+                let wanted = max(0, top - hourHeight) - probe.insetTop
+                withAnimation(animation) { scrollPosition.scrollTo(y: wanted) }
+            } else {
+                let hourBefore = calendar.flooredToHour(block.range.start).addingTimeInterval(-3600)
+                if let mark = hourMarks.last(where: { $0 <= hourBefore }) ?? hourMarks.first {
+                    withAnimation(animation) { proxy.scrollTo(mark, anchor: .top) }
+                }
+            }
+            do { try await _Concurrency.Task.sleep(for: .milliseconds(reduceMotion ? 50 : 300)) } catch { return }
+        }
+        highlightID = id
+        withAnimation(reduceMotion ? nil : .easeIn(duration: 0.2)) { highlightAmount = 1 }
+        do { try await _Concurrency.Task.sleep(for: .milliseconds(1000)) } catch { return }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { highlightAmount = 0 }
+        do { try await _Concurrency.Task.sleep(for: .milliseconds(reduceMotion ? 0 : 200)) } catch { return }
+        highlightID = nil
+        onFocusHandled()
     }
 
     private func scrollToNow(_ proxy: ScrollViewProxy, animated: Bool) {
@@ -502,6 +571,16 @@ struct TimelineCanvas: View {
             // Content that cannot fit is cut off rather than allowed to spill
             // over its neighbours.
             .clipped()
+            .overlay {
+                // The brief flash after Add. Decorative, so no accessibility element.
+                if highlightID == block.id {
+                    RoundedRectangle(cornerRadius: Radius.chip)
+                        .fill(AccentWash.color)
+                        .opacity(highlightAmount)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
             .overlay(alignment: drawn < 24 ? .trailing : .topTrailing) {
                 if marked {
                     OverlapMarker()

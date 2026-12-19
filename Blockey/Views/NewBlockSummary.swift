@@ -55,7 +55,16 @@ enum NewBlockSummary {
     /// The meetings in `fresh` that `shown` did not name. Title and range, not an id: a
     /// recurring event shares its identifier across days.
     static func newMeetings(shown: [OverlapCopy.Meeting], fresh: [OverlapCopy.Meeting]) -> [OverlapCopy.Meeting] {
-        fresh.filter { meeting in !shown.contains(meeting) }
+        // A multiset: two identical meetings are two meetings, so a fresh list with more copies
+        // than were shown counts the extras as new.
+        var remaining = shown
+        return fresh.filter { meeting in
+            if let i = remaining.firstIndex(of: meeting) {
+                remaining.remove(at: i)
+                return false
+            }
+            return true
+        }
     }
 
     private static func rangeText(_ range: TimeRange, locale: Locale, calendar: Calendar) -> String {

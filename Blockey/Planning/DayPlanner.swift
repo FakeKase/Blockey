@@ -240,6 +240,19 @@ enum AddBlockRefusal: Error, Equatable {
     case leavesDay
     /// Under a minute, or over `ManualEdit.maxMinutes` from that start.
     case lengthOutOfRange(maxMinutes: Int)
+    /// The day ended while the page was open (opened at 23:58, Add at 00:01). Same rule and the
+    /// same words as stamping (`StampRefusal.dayHasPassed`).
+    case dayHasPassed
+
+    /// The sentence the page shows for a refusal. Nil for one the page's own limits make
+    /// unreachable, which falls back to the generic save-failed notice.
+    var message: String? {
+        switch self {
+        case .dayHasPassed: PlanCopy.planDayHasPassed
+        case .leavesDay: OverlapCopy.pastMidnightRow
+        case .lengthOutOfRange: nil
+        }
+    }
 }
 
 /// What the New block page's Add wrote.
@@ -750,6 +763,8 @@ struct DayPlanner {
     @discardableResult
     func addBlock(title: String, range: TimeRange, categorySlug: String?,
                   inputs: DayPlanInputs) throws -> AddBlockResult {
+        // Before the range check, and by the real clock: `inputs.now` can be 30 seconds stale.
+        if dayHasPassed(inputs) { throw AddBlockRefusal.dayHasPassed }
         switch NewBlockRange.validate(range, day: inputs.date, calendar: inputs.calendar) {
         case .ok: break
         case .leavesDay: throw AddBlockRefusal.leavesDay

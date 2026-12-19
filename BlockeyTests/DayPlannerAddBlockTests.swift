@@ -226,4 +226,16 @@ struct DayPlannerAddBlockTests {
                                               categorySlug: nil, inputs: inputs())
         #expect(result.block.range.duration == 190 * 60)
     }
+
+    @Test("A day that ended while the page was open is refused by the real clock, writing nothing")
+    func dayHasPassedAtWrite() throws {
+        let rig = try makeRig()
+        let planner = DayPlanner(writer: rig.writer, context: rig.context,
+                                 clock: { [next = at(24, 1)] in next })
+        #expect(throws: AddBlockRefusal.dayHasPassed) {
+            try planner.addBlock(title: "Gym", range: range(23, 0, 23, 30), categorySlug: nil, inputs: inputs())
+        }
+        #expect(rig.writer.createCalls == 0)
+        #expect(AddBlockRefusal.dayHasPassed.message == PlanCopy.planDayHasPassed)
+    }
 }

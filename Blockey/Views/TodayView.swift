@@ -39,6 +39,13 @@ struct TodayView: View {
     /// Held while the plan sheet dismisses, then shown, so the sheet's own animation does not
     /// swallow the first moments of a message the user needs to read.
     @State private var pendingBanner: PlanBanner?
+    /// What the New block page's Add left to do once the sheet is gone: the buzz (success, or a
+    /// warning over a meeting) and the block to scroll to. Not fired from the write, because a
+    /// buzz spent under a sliding sheet is lost (the `savedOverlappingMeeting` pattern).
+    @State private var pendingAddedFeedback: PlanFeedback.Kind?
+    @State private var pendingFocusID: Block.ID?
+    /// The block the canvas is scrolling to and highlighting. Cleared by the canvas when done.
+    @State private var focusBlockID: Block.ID?
     /// Q7, path B: decided in `PlanSheet.onWritten`, where the result is in hand, and acted on in
     /// `showPendingBanner()` once the plan sheet is gone (the inbox shares the `sheet` item).
     @State private var opensInboxAfterPlanSheet = false
@@ -324,14 +331,15 @@ struct TodayView: View {
             // Detents live in the sheet (medium and large, large only at accessibility sizes).
             .presentationBackground(ColorRole.canvas.color)
         }
-        .sheet(item: $newBlockRequest, onDismiss: showPendingBanner) { request in
+        .sheet(item: $newBlockRequest, onDismiss: newBlockDismissed) { request in
             NewBlockSheet(request: request,
-                          dayLabel: isToday ? "Today" : weekdayName,
-                          dayPhrase: dayPhrase,
                           // Nobody chose a category, so not one that is archived
                           // ("not offered for new work", UI spec 1.2).
                           defaultCategory: catalog.defaultSlugForNewWork,
                           makeInputs: { planInputs },
+                          // Fresh from the calendar, not `contents`, which can be a tick stale.
+                          makeContents: { calendars.contents(for: selectedDate, ignoring: hiddenCalendarIDs,
+                                                             calendar: calendar) },
                           onAdded: newBlockAdded)
         }
         .sensoryFeedback(.impact(weight: .light), trigger: tapFeedback)
@@ -652,6 +660,8 @@ struct TodayView: View {
             onSelectBlock: { if armedTask == nil { selectedBlock = $0 } },
             onPlace: { place(armedTask, at: $0) },
             onTapFreeTime: tapFreeTime,
+            focusBlockID: focusBlockID,
+            onFocusHandled: { focusBlockID = nil },
             onMove: { block, range in
                 // The gate again, here at the write: a drag or a resize may overlap a meeting but
                 // may not create a midnight crossing.
@@ -1132,10 +1142,35 @@ struct TodayView: View {
 
     /// The sheet wrote the block. The banner waits for the sheet to finish dismissing, like the
     /// plan sheet's, and carries no Undo: deleting is two taps from the block sheet.
-    private func newBlockAdded(title: String, start: Date) {
+    private func newBlockAdded(title: String, result: AddBlockResult) {
         reload()
-        pendingBanner = PlanBanner.added(title: title, start: start, dayPhrase: dayPhrase)
+        let start = result.block.range.start
+        if result.overlapsFixed {
+            // The marker and the buzz already say it; the banner makes it readable and spoken.
+            let meetings = result.overlapping.map { OverlapCopy.Meeting(title: $0.title, range: $0.range) }
+            pendingBanner = PlanBanner(
+                text: PlanCopy.addedOverlapping(title: title, start: start, dayPhrase: dayPhrase,
+                                                overlapRow: OverlapCopy.row(meetings) ?? ""),
+                isWarning: true, isAdvisory: true)
+        } else {
+            pendingBanner = PlanBanner.added(title: title, start: start, dayPhrase: dayPhrase)
+        }
+        pendingAddedFeedback = result.overlapsFixed ? .warning : .success
+        pendingFocusID = result.block.id
         newBlockRequest = nil
+    }
+
+    /// The sheet is gone: the banner, then the buzz, then the scroll and highlight.
+    private func newBlockDismissed() {
+        showPendingBanner()
+        if let kind = pendingAddedFeedback {
+            pendingAddedFeedback = nil
+            planFeedback.fire(kind)
+        }
+        if let id = pendingFocusID {
+            pendingFocusID = nil
+            focusBlockID = id
+        }
     }
 
     /// Everything the planner needs to know about the selected day.

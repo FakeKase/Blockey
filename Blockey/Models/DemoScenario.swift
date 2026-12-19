@@ -106,6 +106,26 @@ enum DemoScenario {
         guard args.contains("-blockeyCategoryEditor") else { return nil }
         return "add"
     }
+    /// New block page, for screenshots without a tap (docs/ui-spec-new-block.md 9.1):
+    /// `-blockeyNewBlockOpen length|starts` opens that panel, `-blockeyNewBlockStart HH:MM` and
+    /// `-blockeyNewBlockMinutes N` force the range (13:00 lies over the seeded meeting), and
+    /// `-blockeyNewBlockKeyboard off` leaves the title unfocused so the keyboard stays down.
+    static var newBlockOpen: String? { value(after: "-blockeyNewBlockOpen") }
+    static var newBlockMinutes: Int? { value(after: "-blockeyNewBlockMinutes").flatMap(Int.init) }
+    /// Built on the shown day (so `-blockeyDayOffset` works with it), not on today.
+    static func newBlockStart(on day: Date, calendar: Calendar) -> Date? {
+        guard let text = value(after: "-blockeyNewBlockStart") else { return nil }
+        let parts = text.split(separator: ":").compactMap { Int($0) }
+        guard parts.count == 2 else { return nil }
+        return calendar.date(bySettingHour: parts[0], minute: parts[1], second: 0, of: day)
+    }
+    /// `-blockeyNewBlockAutoAdd` taps Add for the page two seconds after it opens, so the banner,
+    /// the scroll and the highlight can be screenshotted (the simulator cannot tap).
+    static var newBlockAutoAdd: Bool {
+        ProcessInfo.processInfo.arguments.contains("-blockeyNewBlockAutoAdd")
+    }
+    static var newBlockKeyboardOff: Bool { value(after: "-blockeyNewBlockKeyboard") == "off" }
+
     private static func value(after flag: String) -> String? {
         let args = ProcessInfo.processInfo.arguments
         guard let index = args.firstIndex(of: flag), index + 1 < args.count else { return nil }
