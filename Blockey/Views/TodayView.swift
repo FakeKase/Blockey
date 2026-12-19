@@ -719,20 +719,56 @@ struct TodayView: View {
 
     // MARK: Action area
 
+    /// Contextual cards sit above the bottom bar, as they sat above the old buttons. Armed
+    /// replaces the bar (as it replaced the buttons): its Cancel is the way out, and the bar's
+    /// Add and Plan are refused while armed anyway (`canOpenNewBlock`). The bar has no fill of its
+    /// own, so the timeline scrolls under it (the inset reserves the last hour's room).
     private var actionArea: some View {
         VStack(spacing: Spacing.xs) {
-            if showsStarterCard { starterCard }
-            // The inbox tray shows its own copy, so VoiceOver never meets two Undo buttons.
-            if sheet != .inbox { bannerView }
-            if let armedTask {
-                armedBar(for: armedTask)
-            } else {
-                defaultBar
+            Group {
+                if showsStarterCard { starterCard }
+                // The inbox tray shows its own copy, so VoiceOver never meets two Undo buttons.
+                if sheet != .inbox { bannerView }
+                if let armedTask { armedBar(for: armedTask) } else { contextLines }
             }
+            .padding(.horizontal, Spacing.pageMargin)
+            if armedTask == nil { bottomBar }
         }
-        .padding(.horizontal, Spacing.pageMargin)
-        .padding(.vertical, Spacing.xs)
-        .background(.bar)
+        .padding(.top, Spacing.xs)
+        .background(alignment: .bottom) {
+            // Behind the cards only while the bar is replaced; the bar draws its own fade.
+            if armedTask != nil { Rectangle().fill(.bar).ignoresSafeArea(edges: .bottom) }
+        }
+    }
+
+    private var bottomBar: some View {
+        TodayBottomBar(
+            openTaskCount: openTasks.count,
+            enabled: TodayBottomBarRules.enabled(isPastDay: isPastDay, hasFreeSlot: firstFreeSlot != nil),
+            planHint: TodayBottomBarRules.planHint(templateName: templateForToday?.name),
+            addHint: TodayBottomBarRules.addHint(windowProblem: windowProblem != nil),
+            onTodo: openInbox,
+            onAdd: openNewBlockFromBar,
+            onPlan: addTemplate)
+    }
+
+    /// Opens the tray, as the old toolbar button did.
+    private func openInbox() {
+        // Already open means inert: the tray is on top of this button anyway.
+        guard sheet != .inbox else { return }
+        inboxDetent = .medium
+        sheet = .inbox
+    }
+
+    /// The sentence that belongs above the bar: the day has passed, or it is full.
+    @ViewBuilder
+    private var contextLines: some View {
+        if isPastDay {
+            pastDayBar
+        } else if firstFreeSlot == nil && windowProblem == nil {
+            // With an unusable window there is no "free time" to run out of; the notice explains.
+            noFreeTimeLine
+        }
     }
 
     private func armedBar(for task: TaskItem) -> some View {
@@ -792,59 +828,6 @@ struct TodayView: View {
         }
         .buttonStyle(.secondary)
         .controlSize(.small)
-    }
-
-    @ViewBuilder
-    private var defaultBar: some View {
-        if isPastDay { pastDayBar } else { plannableBar }
-    }
-
-    /// Add a block (the way in when you do not want to aim at the timeline) beside the template.
-    /// Stacked at accessibility sizes, where the two buttons cannot share a line.
-    @ViewBuilder
-    private var plannableBar: some View {
-        let slot = firstFreeSlot
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: Spacing.xs))
-            : AnyLayout(HStackLayout(spacing: Spacing.xs))
-        VStack(spacing: Spacing.xs) {
-            // With an unusable window there is no "free time" to run out of; the notice explains.
-            if slot == nil && windowProblem == nil { noFreeTimeLine }
-            layout {
-                Button {
-                    openNewBlockFromBar()
-                } label: {
-                    Label("Add a block", systemImage: "plus")
-                        .typeRole(.control)
-                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-                        .minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.primary)
-                .disabled(slot == nil)
-                .accessibilityHint(windowProblem != nil
-                                   ? "Check the planning window in Blockey\u{2019}s Settings" : "")
-
-                Button {
-                    addTemplate()
-                } label: {
-                    // An HStack rather than a Label: a Label ignores `multilineTextAlignment`
-                    // for its title, so the second line at AX sizes hung under the icon.
-                    HStack(spacing: Spacing.xs) {
-                        Image(systemName: "square.stack.3d.up.fill")
-                            .accessibilityHidden(true)
-                        Text(templateForToday.map { "Add my \($0.name)" } ?? "Set up a template")
-                            .multilineTextAlignment(.center)
-                    }
-                    .typeRole(.control)
-                    .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-                    .minimumScaleFactor(0.8)
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.secondary)
-            }
-        }
-        .controlSize(.large)
     }
 
     /// Full day: no 15 minute gap is left. Today also gets a way forward, because the app knows
@@ -943,29 +926,6 @@ struct TodayView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        // Beside More, in the slot the old `+` left. In the bar and not in a menu, so the count
-        // is always visible and "never opened it" can be judged by the badge alone.
-        ToolbarItem(placement: .topBarTrailing) {
-            Button {
-                // Already open means inert: the tray is on top of this button anyway.
-                guard sheet != .inbox else { return }
-                inboxDetent = .medium
-                sheet = .inbox
-            } label: {
-                HStack(spacing: Spacing.xxs) {
-                    Image(systemName: InboxBadge.symbol(count: openTasks.count))
-                    if let count = InboxBadge.countText(openTasks.count) {
-                        Text(count).typeRole(.label)
-                    }
-                }
-                .foregroundStyle(ColorRole.inkPrimary.color)
-                .frame(minWidth: Spacing.minTap, minHeight: Spacing.minTap)
-                .contentShape(Rectangle())
-                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-            }
-            .accessibilityLabel(InboxBadge.accessibilityLabel(count: openTasks.count))
-            .accessibilityHint(InboxBadge.hint)
-        }
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
                 Button { sheet = .templates } label: { Label("Templates", systemImage: "square.stack.3d.up") }
