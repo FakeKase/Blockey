@@ -314,4 +314,83 @@ struct ManualEditTests {
         #expect(!ManualEdit.isUnchanged(original: original, proposed: longer))
         #expect(ManualEdit.rangeToSave(original: original, proposed: longer) == longer)
     }
+
+    // MARK: issue #31, findings 3, 4, 5 and 7
+
+    @Test func aZeroDurationMeetingNeverConflictsWithAProposal() {
+        let point = Item(name: "Reminder", span: TimeRange(start: at(10, 15), duration: 0))
+        // Inside, and exactly on an edge: neither is time taken.
+        #expect(ManualEdit.conflicts(range(10, 11), with: [point], range: \.span).isEmpty)
+        let onStart = Item(name: "Edge", span: TimeRange(start: at(10), duration: 0))
+        #expect(ManualEdit.conflicts(range(10, 11), with: [onStart], range: \.span).isEmpty)
+        // A real meeting beside it is still found.
+        let real = Item(name: "Real", span: range(10, 30, 11, 0))
+        #expect(ManualEdit.conflicts(range(10, 11), with: [point, real], range: \.span).map(\.name) == ["Real"])
+    }
+
+    @Test func effectiveRangeKeepsTheExactDurationUntilTheLengthChanges() {
+        let original = TimeRange(start: at(10), end: at(10, 30).addingTimeInterval(30))   // 10:00 to 10:30:30
+        // Untouched length: 30 minutes shown, 30 minutes 30 seconds kept.
+        let same = ManualEdit.effectiveRange(original: original, start: original.start, minutes: 30)
+        #expect(same == original)
+        // A start-only edit keeps the seconds.
+        let moved = ManualEdit.effectiveRange(original: original, start: at(11), minutes: 30)
+        #expect(moved.start == at(11))
+        #expect(moved.duration == 30 * 60 + 30)
+        // A length change is whole minutes.
+        let longer = ManualEdit.effectiveRange(original: original, start: original.start, minutes: 45)
+        #expect(longer.duration == 45 * 60)
+    }
+
+    @Test func theSheetSeesTheOverlapThatTheSecondsCreate() {
+        let original = TimeRange(start: at(10), end: at(10, 30).addingTimeInterval(30))
+        let meeting = Item(name: "10:30", span: range(10, 30, 11, 0))
+        let effective = ManualEdit.effectiveRange(original: original, start: original.start, minutes: 30)
+        #expect(ManualEdit.conflicts(effective, with: [meeting], range: \.span).count == 1)
+        // The truncated range the sheet used to build would have missed it.
+        let truncated = TimeRange(start: original.start, duration: 30 * 60)
+        #expect(ManualEdit.conflicts(truncated, with: [meeting], range: \.span).isEmpty)
+    }
+
+    @Test func aThirtySecondBlockIsNeverTurnedIntoAZeroDurationProposal() {
+        let tiny = TimeRange(start: at(10), duration: 30)
+        let kept = ManualEdit.effectiveRange(original: tiny, start: tiny.start, minutes: 0)
+        #expect(kept.duration == 30)
+        #expect(ManualEdit.isUnchanged(original: tiny, proposed: kept))
+        #expect(ManualEdit.rangeToSave(original: tiny, proposed: kept) == tiny)
+        // A start-only edit keeps the 30 seconds and never saves an empty range.
+        let moved = ManualEdit.effectiveRange(original: tiny, start: at(11), minutes: 0)
+        #expect(moved.duration == 30)
+        #expect(!moved.isEmpty)
+        #expect(!ManualEdit.isUnchanged(original: tiny, proposed: moved))
+    }
+
+    @Test func daysCoveredListsEveryDayARangeTouches() {
+        let overnight = TimeRange(start: at(22), end: at(1, on: cal.date(byAdding: .day, value: 1, to: day())))
+        let days = ManualEdit.daysCovered(by: overnight, calendar: cal)
+        #expect(days == [cal.startOfDay(for: day()),
+                         cal.startOfDay(for: cal.date(byAdding: .day, value: 1, to: day()) ?? day())])
+        // One day, including a range that ends exactly at the next midnight (half-open).
+        let toMidnight = TimeRange(start: at(23), duration: 3600)
+        #expect(ManualEdit.daysCovered(by: toMidnight, calendar: cal) == [cal.startOfDay(for: day())])
+        // An empty range still belongs to its own day.
+        let point = TimeRange(start: at(9), duration: 0)
+        #expect(ManualEdit.daysCovered(by: point, calendar: cal) == [cal.startOfDay(for: day())])
+    }
+
+    @Test func aRangeThatSpansThreeDaysListsThreeDaysAcrossTheDstChange() {
+        let ny = newYork()
+        let range = TimeRange(start: date(ny, 2027, 3, 13, 22), end: date(ny, 2027, 3, 15, 1))
+        let days = ManualEdit.daysCovered(by: range, calendar: ny)
+        #expect(days == [date(ny, 2027, 3, 13), date(ny, 2027, 3, 14), date(ny, 2027, 3, 15)])
+    }
+
+    @Test func resizeNeedsVerticalIntent() {
+        #expect(!ManualEdit.hasVerticalIntent(dx: 12, dy: 0))      // a sideways swipe
+        #expect(!ManualEdit.hasVerticalIntent(dx: 10, dy: 3))      // mostly sideways
+        #expect(ManualEdit.hasVerticalIntent(dx: 0, dy: 9))        // straight down
+        #expect(ManualEdit.hasVerticalIntent(dx: 4, dy: -9))       // up, a little diagonal
+        #expect(ManualEdit.hasVerticalIntent(dx: 8, dy: 8))        // exactly diagonal counts: not harder
+        #expect(!ManualEdit.hasVerticalIntent(dx: 0, dy: 0))
+    }
 }

@@ -42,9 +42,27 @@ struct TimelineCanvas: View {
     /// A tap on empty timeline, as the time under the finger. The caller decides whether that
     /// opens anything: this view knows geometry, not rules.
     var onTapFreeTime: (Date) -> Void
-    var onMove: (Block, TimeRange) -> Void
+    /// Writes a drag or a resize. Returns whether the write happened, so the drop haptic fires
+    /// only for an edit that saved; a refused or failed write gives the error feedback alone.
+    var onMove: (Block, TimeRange) -> Bool
 
-    @State private var drag: DragState?
+    /// The raw drag, written by the gestures. Never read directly: `drag` below is this value only
+    /// while a touch is really down.
+    @State private var dragState: DragState?
+    /// True while the move or the resize touch is down. A `@GestureState` resets itself when the
+    /// gesture ends *or is cancelled* (a system alert, a notification pull, a competing recogniser),
+    /// which `onEnded` does not report. That reset is what keeps the lift, offset and z-order from
+    /// outliving the touch. One per gesture, so one resetting cannot clear the other.
+    @GestureState private var moveActive = false
+    @GestureState private var resizeActive = false
+    /// What the chips draw and the haptics read: the raw drag, only while its touch is alive.
+    private var drag: DragState? {
+        guard let dragState else { return nil }
+        switch dragState.mode {
+        case .move: return moveActive ? dragState : nil
+        case .resize: return resizeActive ? dragState : nil
+        }
+    }
     /// Bumped when a drag or resize is committed, to fire the drop haptic once. The overlap
     /// decides which one, so a drop onto a meeting reads differently from a clean one.
     @State private var drop = DropFeedback()
@@ -163,7 +181,14 @@ struct TimelineCanvas: View {
             .onChange(of: visible) { _, _ in scrollToNow(proxy, animated: true) }
             // A cancelled gesture never calls onEnded, so a lift could outlive backgrounding.
             .onChange(of: scenePhase) { _, phase in
-                if phase != .active { drag = nil }
+                if phase != .active { dragState = nil }
+            }
+            // A cancelled touch resets its gesture state; drop the stale raw value with it.
+            .onChange(of: moveActive) { _, active in
+                if !active, dragState?.mode == .move { dragState = nil }
+            }
+            .onChange(of: resizeActive) { _, active in
+                if !active, dragState?.mode == .resize { dragState = nil }
             }
             .modifier(DragHaptics(pickedUp: drag?.id, proposed: drag?.proposed, drop: drop))
         }
@@ -509,8 +534,10 @@ struct TimelineCanvas: View {
         guard proposed != block.range,
               !ManualEdit.crossesMidnightByEdit(original: block.range, proposed: proposed, calendar: calendar)
         else { return }
+        // Feedback follows the write: a failed one has already given the error feedback and must
+        // not also give the drop.
+        guard onMove(block, proposed) else { return }
         drop = DropFeedback(id: drop.id + 1, overlapsMeeting: !overlappingMeetings(proposed).isEmpty)
-        onMove(block, proposed)
     }
 
     /// Long-press to pick a block up, then drag.
@@ -522,6 +549,9 @@ struct TimelineCanvas: View {
     private func moveGesture(for block: Block) -> some Gesture {
         LongPressGesture(minimumDuration: 0.28)
             .sequenced(before: DragGesture(minimumDistance: 0))
+            .updating($moveActive) { value, active, _ in
+                if case .second(true, _?) = value { active = true }
+            }
             .onChanged { value in
                 guard case .second(true, let move?) = value, let bounds = editBounds else { return }
                 // A resize owns the touch until it lifts.
@@ -529,10 +559,10 @@ struct TimelineCanvas: View {
                 let proposed = ManualEdit.snappedMove(original: block.range,
                                                       translation: seconds(move.translation.height),
                                                       snapMinutes: snapMinutes, bounds: bounds, calendar: calendar)
-                drag = DragState(id: block.id, mode: .move, offset: move.translation.height, proposed: proposed)
+                dragState = DragState(id: block.id, mode: .move, offset: move.translation.height, proposed: proposed)
             }
             .onEnded { value in
-                defer { drag = nil }
+                defer { dragState = nil }
                 guard case .second(true, let move?) = value, let bounds = editBounds else { return }
                 // Bounded by the day as well as by what is visible: an overnight event stretches
                 // `visible` before midnight, and a hard drag up would save into yesterday, where
@@ -567,18 +597,28 @@ struct TimelineCanvas: View {
             // so a local translation would shrink as the zone moved under it.
             .highPriorityGesture(
                 DragGesture(minimumDistance: Strip.resizeThreshold, coordinateSpace: .global)
+                    .updating($resizeActive) { _, active, _ in active = true }
                     .onChanged { value in
                         // A move owns the touch until it lifts.
                         if let drag, drag.id == block.id, drag.mode == .move { return }
+                        // The 8 pt minimum counts both axes, so a sideways swipe starts this
+                        // gesture. It becomes a resize only once it has gone up or down more than
+                        // across, and then it stays one (a thumb that drifts is not refused).
+                        let underway = dragState?.id == block.id && dragState?.mode == .resize
+                        guard underway || ManualEdit.hasVerticalIntent(dx: value.translation.width,
+                                                                       dy: value.translation.height)
+                        else { return }
                         guard let bounds = editBounds else { return }
                         let proposed = ManualEdit.snappedResize(original: block.range,
                                                                 translation: seconds(value.translation.height),
                                                                 snapMinutes: snapMinutes, bounds: bounds, calendar: calendar)
-                        drag = DragState(id: block.id, mode: .resize, offset: value.translation.height, proposed: proposed)
+                        dragState = DragState(id: block.id, mode: .resize, offset: value.translation.height, proposed: proposed)
                     }
                     .onEnded { value in
-                        defer { drag = nil }
-                        guard let bounds = editBounds else { return }
+                        defer { dragState = nil }
+                        // Only a resize that was shown commits; a sideways swipe never was.
+                        guard dragState?.id == block.id, dragState?.mode == .resize,
+                              let bounds = editBounds else { return }
                         let proposed = ManualEdit.snappedResize(original: block.range,
                                                                 translation: seconds(value.translation.height),
                                                                 snapMinutes: snapMinutes, bounds: bounds, calendar: calendar)

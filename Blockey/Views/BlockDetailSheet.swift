@@ -57,7 +57,11 @@ struct BlockDetailSheet: View {
 
     // MARK: Derived
 
-    private var proposed: TimeRange { TimeRange(start: start, duration: TimeInterval(minutes * 60)) }
+    /// The one range the overlap notice, the past-midnight check and Save all use. It keeps the
+    /// stored duration exactly (stray seconds included) until the length changes.
+    private var proposed: TimeRange {
+        ManualEdit.effectiveRange(original: block.range, start: start, minutes: minutes)
+    }
 
     /// Room to midnight capped at 480, not the free time: a manual edit may overlap a meeting, so
     /// a meeting must never disable a chip. May be 0 (23:58).

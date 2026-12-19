@@ -316,7 +316,7 @@ struct TodayView: View {
         }) { block in
             BlockDetailSheet(
                 block: block,
-                blockingFixed: contents.blockingFixed,
+                blockingFixed: blockingFixed(forSheetOn: block),
                 calendar: calendar,
                 onSave: { title, range, category in saveBlock(block, title: title, range: range, category: category) },
                 onDelete: { perform { try calendars.delete(block) } },
@@ -682,8 +682,9 @@ struct TodayView: View {
                 // The gate again, here at the write: a drag or a resize may overlap a meeting but
                 // may not create a midnight crossing.
                 guard !ManualEdit.crossesMidnightByEdit(original: block.range, proposed: range,
-                                                        calendar: calendar) else { return }
-                perform { try calendars.update(block, range: range) }
+                                                        calendar: calendar) else { return false }
+                // True only when the write happened: the canvas fires the drop haptic on that.
+                return perform { try calendars.update(block, range: range) }
             }
         )
         .overlay { emptyDayCard }
@@ -1071,6 +1072,26 @@ struct TodayView: View {
             planFeedback.fire(.error)
             return false
         }
+    }
+
+    /// What the block sheet checks overlap against: the blocking events of every day the block
+    /// covers, plus the viewed day. A block that crosses midnight can be opened from its second
+    /// day, where `contents` holds only that day, and a meeting on the first day still overlaps
+    /// the repaired block. Read through the same `CalendarService.contents` path as the timeline.
+    /// A block inside the viewed day, the common case, costs no extra fetch.
+    private func blockingFixed(forSheetOn block: Block) -> [Block] {
+        let viewed = calendar.startOfDay(for: selectedDate)
+        let extra = ManualEdit.daysCovered(by: block.range, calendar: calendar).filter { $0 != viewed }
+        var found = contents.blockingFixed
+        for day in extra {
+            for event in calendars.contents(for: day, ignoring: hiddenCalendarIDs, calendar: calendar).blockingFixed
+            // A recurring event shares one identifier across occurrences, so the range is part of
+            // the identity; a multi-day event read from two days is one event.
+            where !found.contains(where: { $0.id == event.id && $0.range == event.range }) {
+                found.append(event)
+            }
+        }
+        return found
     }
 
     /// The block sheet's Save. The same gate as a drag: an edit may overlap a meeting (it buzzes a

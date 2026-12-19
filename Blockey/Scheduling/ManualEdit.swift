@@ -129,6 +129,46 @@ enum ManualEdit {
         isUnchanged(original: original, proposed: proposed) ? original : proposed
     }
 
+    /// The range the sheet validates, checks for overlap and saves, from its two controls.
+    /// The length control holds whole minutes, but a stored block can carry stray seconds
+    /// (Calendar.app). While the length control still reads what the stored duration shows, the
+    /// stored duration is kept exactly, so a start-only edit does not drop the seconds, an overlap
+    /// with the seconds is seen, and a 30 second block is not turned into an empty range. Once the
+    /// length changes it is whole minutes.
+    static func effectiveRange(original: TimeRange, start: Date, minutes: Int) -> TimeRange {
+        if minutes == Int(original.duration / 60) {
+            return TimeRange(start: start, duration: original.duration)
+        }
+        return TimeRange(start: start, duration: TimeInterval(minutes * 60))
+    }
+
+    /// The start of every calendar day `range` touches, in order. Half-open, so a range ending
+    /// exactly at midnight does not touch the next day; an empty range belongs to its own day.
+    /// The sheet reads blocking events for each of these, because a block that crosses midnight
+    /// can be opened from its second day, and a meeting on the first day still overlaps it.
+    static func daysCovered(by range: TimeRange, calendar: Calendar) -> [Date] {
+        var days: [Date] = []
+        var cursor = calendar.startOfDay(for: range.start)
+        // A day is never skipped: each step goes to the next midnight, and the loop is bounded.
+        while days.count < 32 {
+            days.append(cursor)
+            guard let next = calendar.date(byAdding: .day, value: 1, to: cursor), next > cursor,
+                  next < range.end else { break }
+            cursor = next
+        }
+        return days
+    }
+
+    // MARK: Resize intent
+
+    /// Whether a touch in the resize zone has moved more up or down than sideways. The drag has an
+    /// 8 pt minimum that counts both axes, so a sideways swipe would otherwise reach the resize
+    /// and snap an off-grid end. Diagonal counts as vertical (`|dy| >= |dx|`), so a thumb that
+    /// drifts while stretching is not refused.
+    static func hasVerticalIntent(dx: Double, dy: Double) -> Bool {
+        dy != 0 && abs(dy) >= abs(dx)
+    }
+
     // MARK: Overlap
 
     /// The items that really intersect `proposed`, in start order. Half-open: a block that ends
@@ -137,7 +177,9 @@ enum ManualEdit {
     static func conflicts<T>(_ proposed: TimeRange, with items: [T], range: (T) -> TimeRange) -> [T] {
         guard !proposed.isEmpty else { return [] }
         return items
-            .filter { range($0).overlaps(proposed) }
+            // A zero-length item (a reminder-like event) takes no time, so it is not an overlap.
+            // `TimeRange.overlaps` alone would call a point inside the proposal a conflict.
+            .filter { !range($0).isEmpty && range($0).overlaps(proposed) }
             .sorted { range($0).start < range($1).start }
     }
 }
