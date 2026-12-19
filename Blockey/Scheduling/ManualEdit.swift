@@ -222,4 +222,54 @@ enum ManualEdit {
             .filter { !range($0).isEmpty && range($0).overlaps(proposed) }
             .sorted { range($0).start < range($1).start }
     }
+
+    // MARK: Accessibility nudge
+
+    /// The step the VoiceOver rotor takes. Fixed, not the drag snap: a user who cannot see the grid
+    /// needs the same step every time, and exact arithmetic keeps stray seconds.
+    static let nudgeMinutes = 15
+
+    /// One rotor action on a block (`docs/ui-spec-timeline-accessibility.md` section 5).
+    ///
+    /// Unlike a drag, which clamps because a finger sees the result as it goes, a nudge refuses:
+    /// at 00:10 "earlier" is not a half step to 00:00. Bound is the calendar day, not what the
+    /// timeline happens to show, because a VoiceOver user cannot perceive `visible`. It never
+    /// looks at meetings: overlapping one is allowed and spoken afterwards.
+    static func nudge(_ nudge: AccessibilityNudge, original: TimeRange, calendar: Calendar) -> NudgeOutcome {
+        let day = dayRange(containing: original.start, calendar: calendar)
+        let step = TimeInterval(nudgeMinutes * 60)
+        switch nudge {
+        case .earlier:
+            let moved = TimeRange(start: original.start.addingTimeInterval(-step),
+                                  end: original.end.addingTimeInterval(-step))
+            return moved.start < day.start ? .refused(.startsBeforeMidnight) : .changed(moved)
+        case .later:
+            let moved = TimeRange(start: original.start.addingTimeInterval(step),
+                                  end: original.end.addingTimeInterval(step))
+            return moved.end > day.end ? .refused(.endsAfterMidnight) : .changed(moved)
+        case .longer:
+            let longer = TimeRange(start: original.start, end: original.end.addingTimeInterval(step))
+            // Midnight is checked first, so a block with no room left hears that and not the ceiling.
+            if longer.end > day.end { return .refused(.endsAfterMidnight) }
+            if longer.duration > TimeInterval(sheetCeilingMinutes * 60) { return .refused(.tooLong) }
+            return .changed(longer)
+        case .shorter:
+            let shorter = TimeRange(start: original.start, end: original.end.addingTimeInterval(-step))
+            let floor = TimeInterval(resizeFloorMinutes * 60)
+            return shorter.duration < floor ? .refused(.tooShort) : .changed(shorter)
+        }
+    }
+}
+
+enum AccessibilityNudge: CaseIterable, Equatable {
+    case earlier, later, longer, shorter
+}
+
+enum NudgeRefusal: Equatable {
+    case startsBeforeMidnight, endsAfterMidnight, tooLong, tooShort
+}
+
+enum NudgeOutcome: Equatable {
+    case changed(TimeRange)
+    case refused(NudgeRefusal)
 }

@@ -719,28 +719,23 @@ enum ChipDensity {
     /// Only the title fits.
     case titleOnly
 
-    /// Thresholds are for default Dynamic Type; E4 owns scaling them.
-    ///
-    /// They are 47 and 30, not the spec's 44 and 28: the spec assumed line heights of 20 and 13,
-    /// but UIFont measures `.subheadline` at 20.9 and `.caption2` at 16.1 (ChipLineHeightTests), so
-    /// a full chip needs 45 and a single one 29, and each is drawn one hairline short of the height
-    /// it is chosen from (`drawnHeight`). A chip must never be asked to hold more than it was given.
-    init(height: CGFloat) {
+    /// The density a chip of `height` can hold, given the measured line heights at its Dynamic
+    /// Type size (`ChipLines`). The thresholds are computed, not constants:
+    /// `ceil(required + hairline - 0.001)`, because a chip is drawn one hairline short of the
+    /// height it is chosen from (`drawnHeight`) and must never be asked to hold more than it was
+    /// given. At the default size's 20.9 and 16.1 that is 46 and 30.
+    init(height: CGFloat, lines: ChipLines) {
         switch height {
-        case 47...: self = .full
-        case 30...: self = .single
-        default:    self = .titleOnly
+        case lines.fullThreshold...:   self = .full
+        case lines.singleThreshold...: self = .single
+        default:                       self = .titleOnly
         }
     }
 
-    /// The largest Dynamic Type size a chip of this density renders at.
-    ///
-    /// `titleOnly` is held at `large`: its line is 16.1pt at default and 29.6pt at accessibility1,
-    /// and the chip is a 20pt minimum (a 15 minute block). A taller chip would sit on the block
-    /// that follows it, so this density keeps its default size and the title stays whole.
-    /// The others still follow the accessibility1 cap.
-    var maxTypeSize: DynamicTypeSize {
-        self == .titleOnly ? .large : .accessibility1
+    /// At the default size's line heights, for callers that have not measured yet. E4's view
+    /// step passes the measured lines at the capped size instead.
+    init(height: CGFloat) {
+        self.init(height: height, lines: .standard)
     }
 
     /// Vertical inset. 1pt rather than the spec's 2 for `titleOnly`: the measured line is 16.1pt
@@ -795,7 +790,7 @@ private struct BlockChip: View {
         // Past accessibility1 a subheadline outgrows even an hour-long block, and
         // a timeline of clipped titles is worse than one of slightly small
         // ones. Capped here only; every other screen scales all the way.
-        .dynamicTypeSize(...density.maxTypeSize)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(block.title), \(style.title)\(isDone ? ", done" : "")")
         // The marker's spoken form: the time, then what it overlaps.
@@ -866,7 +861,7 @@ private struct FixedEventChip: View {
                               style: StrokeStyle(lineWidth: Stroke.hairline, dash: [3, 3]))
         )
         .clipShape(RoundedRectangle(cornerRadius: Radius.chip))
-        .dynamicTypeSize(...density.maxTypeSize)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(block.title), meeting, not movable")
         .accessibilityValue(timeRangeText(block.range))

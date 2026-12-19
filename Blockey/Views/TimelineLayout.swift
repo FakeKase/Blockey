@@ -14,7 +14,13 @@ enum TimelineLayout {
         let columnCount: Int
     }
 
-    static func columns<T>(for items: [T], range: (T) -> TimeRange) -> [Placed<T>] {
+    /// `minimumDuration` is a minimum footprint for clustering and column choice only: an item's
+    /// effective end is `max(end, start + minimumDuration)`, because a chip is drawn at least a
+    /// quarter of an hour tall and a 5 minute meeting would otherwise be covered by the full-width
+    /// block that follows it. The default 0 changes nothing. 15 minutes, not the chip's minimum
+    /// height in minutes: back-to-back 15 minute blocks must stay in separate clusters.
+    static func columns<T>(for items: [T], range: (T) -> TimeRange,
+                           minimumDuration: TimeInterval = 0) -> [Placed<T>] {
         let sorted = items.sorted { range($0).start < range($1).start }
 
         var result: [Placed<T>] = []
@@ -31,7 +37,9 @@ enum TimelineLayout {
         }
 
         for item in sorted {
-            let itemRange = range(item)
+            let real = range(item)
+            let itemRange = TimeRange(start: real.start,
+                                      end: Swift.max(real.end, real.start.addingTimeInterval(minimumDuration)))
 
             // Nothing from the previous cluster is still running: start fresh.
             if let end = clusterEnd, itemRange.start >= end {
