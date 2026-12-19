@@ -169,7 +169,7 @@ struct StampResult: Equatable {
     /// How to undo this stamp. Built by `DayPlanner` from this result and the inputs.
     let undo: UndoRecord
     /// The day had already passed, so the stamp refused: nothing was written, deleted, sent to
-    /// the inbox or counted toward the streak. Only the non-throwing `stamp(_:inputs:openTasks:)`
+    /// the inbox. Only the non-throwing `stamp(_:inputs:openTasks:)`
     /// reports it this way; the throwing paths throw `StampRefusal.dayHasPassed`.
     var dayHasPassed = false
 
@@ -437,9 +437,8 @@ struct ReturnResult: Equatable {
 struct DayPlanner {
     let writer: any BlockWriting
     let context: ModelContext
-    /// The real moment of an add, for the streak only. `inputs.now` is the view's 30-second
-    /// ticking state, used for planning; just after midnight it can still name yesterday, and
-    /// the add would be counted on the wrong day.
+    /// The real clock. `inputs.now` is the view's 30-second ticking state; just after midnight it
+    /// can still name yesterday, so the past-day check also consults this.
     var clock: () -> Date = { .now }
 
     // MARK: Stamp
@@ -600,7 +599,6 @@ struct DayPlanner {
             index -= 1
         }
 
-        recordActivity(ifWritten: created.count, inputs: inputs)
 
         return StampResult(created: created,
                            failures: failures,
@@ -696,7 +694,6 @@ struct DayPlanner {
             }
         }
 
-        recordActivity(ifWritten: placements.count, inputs: inputs)
 
         return FillResult(placements: placements,
                           failed: failed,
@@ -720,7 +717,6 @@ struct DayPlanner {
         // and a block representing the same thing at once.
         let snapshot = TaskSnapshot(task)
         context.delete(task)
-        recordActivity(ifWritten: 1, inputs: inputs)
         return PlaceResult(created: block, deletedTask: snapshot)
     }
 
@@ -750,17 +746,7 @@ struct DayPlanner {
                                            categorySlug: categorySlug,
                                            sourceTaskID: nil,
                                            alarmMinutesBefore: inputs.alarmMinutesBefore)
-        recordActivity(ifWritten: 1, inputs: inputs)
         return .written(block)
-    }
-
-    /// Counts today toward the streak (issue #7), but only when a block was actually written.
-    /// Called from every add path and from no removal path: Undo, Clear and delete never take a
-    /// day back, since the day counts once the add happened. The day is `clock()`, the moment of the add, which
-    /// differs from the day being planned and from the possibly stale `inputs.now`.
-    private func recordActivity(ifWritten count: Int, inputs: DayPlanInputs) {
-        guard count > 0 else { return }
-        StreakStore(context: context, calendar: inputs.calendar).record(now: clock())
     }
 
     /// Turns a block back into an inbox task. Throws, inserting nothing, if the delete fails.

@@ -60,10 +60,6 @@ struct StampRefusesPastDayTests {
         return StampTemplate(items: items, slugs: Dictionary(uniqueKeysWithValues: items.map { ($0.id, "deep") }))
     }
 
-    private func streakDays(_ rig: Rig) throws -> Int {
-        try rig.context.fetch(FetchDescriptor<ActivityDay>()).count
-    }
-
     private func inboxCount(_ rig: Rig) throws -> Int {
         try rig.context.fetch(FetchDescriptor<TaskItem>()).count
     }
@@ -93,7 +89,7 @@ struct StampRefusesPastDayTests {
 
     // MARK: A past day writes nothing
 
-    @Test("stamp on a past day writes no blocks, no inbox tasks and no streak day")
+    @Test("stamp on a past day writes no blocks and no inbox tasks")
     func plainStampOnPastDay() throws {
         let rig = try makeRig(clock: at(0, 10))
         let result = rig.planner.stamp(template(), inputs: inputs(date: day(-1), now: at(0, 10)), openTasks: [])
@@ -106,7 +102,6 @@ struct StampRefusesPastDayTests {
                                                                   isAdvisory: true))
         #expect(rig.writer.createCalls == 0)
         #expect(try inboxCount(rig) == 0)
-        #expect(try streakDays(rig) == 0)
     }
 
     @Test("Confirming a Keep plan for a past day throws and writes nothing")
@@ -121,7 +116,6 @@ struct StampRefusesPastDayTests {
         }
         #expect(rig.writer.createCalls == 0)
         #expect(try inboxCount(rig) == 0)
-        #expect(try streakDays(rig) == 0)
     }
 
     @Test("Start over on a past day throws before deleting anything")
@@ -142,7 +136,6 @@ struct StampRefusesPastDayTests {
         #expect(rig.writer.blocks.map(\.title) == ["Yesterday's focus"])
         #expect(rig.writer.createCalls == 0)
         #expect(try inboxCount(rig) == 0)
-        #expect(try streakDays(rig) == 0)
     }
 
     // MARK: Today and the future are unchanged
@@ -162,7 +155,6 @@ struct StampRefusesPastDayTests {
             #expect(!block.range.overlaps(TimeRange(start: at(0, 20), end: at(0, 21))),
                     "\(block.title) overlaps the meeting")
         }
-        #expect(try streakDays(rig) == 1)
     }
 
     @Test("Confirming Keep and Start over today still writes")
@@ -196,7 +188,6 @@ struct StampRefusesPastDayTests {
 
         #expect(!result.dayHasPassed)
         #expect(result.created.map(\.range.start) == [at(2, 9), at(2, 20)])
-        #expect(try streakDays(rig) == 1)
     }
 
     @Test("A day whose window is over but which is still today is not refused")
@@ -225,7 +216,6 @@ struct StampRefusesPastDayTests {
         }
         #expect(late.writer.blocks.map(\.title) == ["Evening"], "Start over must not delete after midnight")
         #expect(late.writer.createCalls == 0)
-        #expect(try streakDays(late) == 0)
 
         // Same inputs one minute earlier: still today, so it goes through.
         let early = try makeRig(clock: at(0, 23, 59))

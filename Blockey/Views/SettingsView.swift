@@ -24,8 +24,6 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.alarmMinutesBefore) private var alarmMinutesBefore = 5
     @AppStorage(SettingsKey.skipPlanPreview) private var skipPlanPreview = false
 
-    @Query private var activityDays: [ActivityDay]
-
     // Not under DEBUG: the Help section and its cover ship in release builds.
     @State private var showsWelcomeReplay = false
 
@@ -36,12 +34,6 @@ struct SettingsView: View {
 
     private var hiddenIDs: Set<String> {
         Set(hiddenCalendarsRaw.split(separator: "\n").map(String.init))
-    }
-
-    /// Re-read when a day is added (the query changes), so the row is live while Settings is open.
-    private var bestStreak: Int {
-        _ = activityDays.count
-        return StreakStore(context: context, calendar: .current).summary(now: .now).longest
     }
 
     var body: some View {
@@ -125,16 +117,6 @@ struct SettingsView: View {
                     Text("Plan around these calendars").sectionHeader()
                 } footer: {
                     Text("Turn one off and its events stop blocking out time.").sectionFooter()
-                }
-
-                Section {
-                    LabeledContent("Streak") {
-                        Text(StreakCopy.best(bestStreak))
-                            .foregroundStyle(ColorRole.inkSecondary.color)
-                    }
-                    .accessibilityElement(children: .combine)
-                } footer: {
-                    Text(StreakCopy.settingsFooter).sectionFooter()
                 }
 
                 Section {

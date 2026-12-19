@@ -19,6 +19,7 @@ struct BlockeyApp: App {
                 DayTemplate.self,
                 TemplateRow.self,
                 TemplateAssignment.self,
+                // Kept so the store schema and Backup v2 stay compatible; no longer written or read.
                 ActivityDay.self,
                 CategoryDefinition.self)
             StarterData.seedIfNeeded(context: made.mainContext)
@@ -87,10 +88,6 @@ enum SettingsKey {
     /// Set once the first-launch card has been answered. Never reset. Not backed up either, so
     /// a delete and reinstall shows the card again, which is harmless.
     static let hasSeenStarterTemplatesNote = "hasSeenStarterTemplatesNote"
-    /// Set once the streak has been seeded from existing Blockey events (issue #7). Never reset.
-    /// A one-time flag, deliberately not backed up (see `BlockeyBackup.Settings`): a reinstall re-seeds, which merges and so is harmless.
-    static let hasSeededStreak = "hasSeededStreakHistory"
-
     /// Set when the user taps the welcome slides' last button. Never reset. A one-time flag,
     /// deliberately not backed up (see `BlockeyBackup.Settings`): a restore cannot change calendar
     /// access, and a reinstall resets both, so the slides correctly show again.

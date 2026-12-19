@@ -182,16 +182,30 @@ struct BackupV2Tests {
         #expect(Calendar.current.isDate(reread.exportedAt, equalTo: backup.exportedAt, toGranularity: .second))
     }
 
-    @Test("The streak still merges and tasks and templates still replace")
-    func activityDaysStillMerge() throws {
+    @Test("A backup that carries retired activity days restores without error; they are neither written nor deleted")
+    func retiredActivityDaysAreIgnoredOnRestore() throws {
         let context = try makeContext()
+        // A row from before the streak was dropped: the model stays in the schema, so it must survive.
         context.insert(ActivityDay(key: "2026-01-01", recordedAt: .now))
         context.insert(TaskItem(title: "old"))
         try context.save()
-        try BlockeyBackup.decode(try fixture("backup-v2")).restore(into: context, defaults: try makeDefaults())
+        let backup = try BlockeyBackup.decode(try fixture("backup-v2"))
+        #expect(backup.activityDays == ["2026-11-03"])
+        try backup.restore(into: context, defaults: try makeDefaults())
         let keys = Set(try context.fetch(FetchDescriptor<ActivityDay>()).map(\.key))
-        #expect(keys == ["2026-01-01", "2026-11-03"])
+        #expect(keys == ["2026-01-01"])
         #expect(try context.fetch(FetchDescriptor<TaskItem>()).map(\.title) == ["Water plants"])
+    }
+
+    @Test("A fresh capture no longer writes activity days")
+    func captureOmitsActivityDays() throws {
+        let context = try makeContext()
+        context.insert(ActivityDay(key: "2026-01-01", recordedAt: .now))
+        try context.save()
+        let backup = try BlockeyBackup.capture(context: context, defaults: try makeDefaults())
+        #expect(backup.activityDays == nil)
+        let json = String(decoding: try JSONEncoder().encode(backup), as: UTF8.self)
+        #expect(!json.contains("activityDays"))
     }
 
     // MARK: Categories
@@ -378,7 +392,6 @@ struct BackupV2Tests {
     func oneTimeFlagsAreNotCarried() throws {
         let defaults = try makeDefaults()
         defaults.set(true, forKey: SettingsKey.hasSeenStarterTemplatesNote)
-        defaults.set(true, forKey: SettingsKey.hasSeededStreak)
         let json = String(decoding: try JSONEncoder().encode(
             try BlockeyBackup.capture(context: try makeContext(), defaults: defaults)), as: UTF8.self)
         #expect(!json.contains("hasSeen") && !json.contains("hasSeeded"))

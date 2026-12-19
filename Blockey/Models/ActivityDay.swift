@@ -1,13 +1,9 @@
 import Foundation
 import SwiftData
 
-/// A day on which at least one block was added: the streak's only stored fact (issue #7).
-///
-/// Additive to the schema, so the existing store migrates lightly. Keyed by the Gregorian
-/// `yyyy-MM-dd` string of a `CivilDay` and unique per day. Never deleted by Undo, Clear or delete,
-/// because the day counts once the add happened.
-///
-/// Like tasks and templates, this is not in iCloud (ADR 003), so it travels in the backup.
+/// Retired: this was the streak's only stored fact, and nothing writes or reads it now. The class
+/// stays in the schema so the store schema, existing on-device rows and Backup v2 stay compatible
+/// (removing a model changes the store). Do not add readers; delete only with a planned migration.
 @Model
 final class ActivityDay {
     @Attribute(.unique) var key: String

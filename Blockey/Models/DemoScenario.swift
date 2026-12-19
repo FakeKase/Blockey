@@ -378,21 +378,6 @@ enum DemoScenario {
         try? report.joined(separator: "\n").write(to: path, atomically: true, encoding: .utf8)
     }
 
-    /// Activity days for the streak UI: a run of 5 ending yesterday (so today reads "at risk"
-    /// until something is added) and an older run of 8 as the longest. Merges, so repeat runs
-    /// do not stack. Honours `-blockeyNow` through `date`.
-    @MainActor
-    static func seedDemoStreak(context: ModelContext, now: Date) {
-        // The demo's own seeded events were created just now, so the one-time history seed would
-        // count today and the at-risk state could never show. Mark it done; the days below stand in.
-        UserDefaults.standard.set(true, forKey: SettingsKey.hasSeededStreak)
-        let calendar = Calendar.current
-        let today = CivilDay(now, in: calendar)
-        let offsets = Array(-5 ... -1) + Array(-14 ... -7)
-        StreakStore(context: context, calendar: calendar)
-            .merge(offsets.map { today.adding(days: $0) }, recordedAt: now)
-    }
-
     @MainActor
     private static func seedCustomCategories(context: ModelContext) {
         func make(_ slug: String, _ name: String, _ symbol: String, palette: Int, sort: Int,
@@ -424,7 +409,6 @@ enum DemoScenario {
         }
         if wantsOvernightEvent { calendars.seedDemoOvernightEvent(on: date) }
         calendars.seedDemoHistory(now: date)
-        seedDemoStreak(context: context, now: date)
         if wantsUndoExercise { exerciseUndo(calendars: calendars, context: context, on: date) }
 
         if wantsEvening {

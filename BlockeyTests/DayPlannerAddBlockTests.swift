@@ -45,11 +45,7 @@ struct DayPlannerAddBlockTests {
                              alarmMinutesBefore: nil, calendar: calendar, hiddenCalendarIDs: [])
     }
 
-    private func streakRows(_ context: ModelContext) throws -> Int {
-        try context.fetch(FetchDescriptor<ActivityDay>()).count
-    }
-
-    @Test("A free range is written, counted for the streak, and returned")
+    @Test("A free range is written and returned")
     func writesWhenFree() throws {
         let rig = try makeRig()
         rig.writer.addFixed("Standup", range(9, 0, 9, 30))
@@ -63,10 +59,9 @@ struct DayPlannerAddBlockTests {
         #expect(rig.writer.created.count == 1)
         #expect(rig.writer.created.first?.slug == "move")
         #expect(rig.writer.created.first?.source == nil)
-        #expect(try streakRows(rig.context) == 1)
     }
 
-    @Test("A meeting that arrived meanwhile: nothing written, no streak day, next fit offered")
+    @Test("A meeting that arrived meanwhile: nothing written, next fit offered")
     func conflictWritesNothing() throws {
         let rig = try makeRig()
         rig.writer.addFixed("New meeting", range(14, 0, 15, 0))
@@ -75,7 +70,6 @@ struct DayPlannerAddBlockTests {
         #expect(outcome == .conflict(nextFit: range(15, 0, 15, 30)))
         #expect(rig.writer.createCalls == 0)
         #expect(rig.writer.blocks.isEmpty)
-        #expect(try streakRows(rig.context) == 0)
     }
 
     @Test("Partial overlap counts: a block starting free but running into a meeting is refused")
@@ -141,7 +135,7 @@ struct DayPlannerAddBlockTests {
         #expect(outcome == .conflict(nextFit: nil))
     }
 
-    @Test("A calendar refusal still throws, records no streak day, and writes nothing")
+    @Test("A calendar refusal still throws and writes nothing")
     func refusalThrows() throws {
         let rig = try makeRig()
         rig.writer.failCreateAtCalls = [0]
@@ -149,7 +143,6 @@ struct DayPlannerAddBlockTests {
             try rig.planner.addBlockIfFree(title: "Gym", range: range(14, 30, 15, 0), categorySlug: nil, inputs: inputs())
         }
         #expect(rig.writer.blocks.isEmpty)
-        #expect(try streakRows(rig.context) == 0)
     }
 
     @Test("Hidden calendars are ignored in the re-check, as they are everywhere else")

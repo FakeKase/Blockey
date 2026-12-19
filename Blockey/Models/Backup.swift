@@ -23,11 +23,9 @@ struct BlockeyBackup: Codable {
     var tasks: [Task] = []
     var templates: [Template] = []
     var assignments: [Assignment] = []
-    /// Days with an add, as Gregorian `yyyy-MM-dd` keys (issue #7). Optional and additive, so a
-    /// backup written before the streak existed still decodes (version 1 files restore; the
-    /// current format is 2, see `currentVersion`). Restore
-    /// merges these in rather than replacing: a streak is history, and a stale backup must not
-    /// shorten the one on the phone.
+    /// Retired streak days (issue #7). Decode-only: kept so a backup that carries them restores
+    /// without error. Never written (nil is omitted from the JSON, which stays valid because the
+    /// field was always optional) and ignored on restore, so the format version is unchanged.
     var activityDays: [String]?
     /// Custom categories and customised built-ins (ADR 005). `nil` means the file predates
     /// categories (any v1 file); `[]` means a v2 phone with no customisations. Both change nothing
@@ -54,11 +52,10 @@ struct BlockeyBackup: Codable {
     /// The preferences that live in `UserDefaults` under `SettingsKey`.
     ///
     /// Carried: the planning window, snap, hidden calendars, alerts and Skip preview. Not carried:
-    /// `hasSeededStarterTemplates`, `hasSeenStarterTemplatesNote` and `hasSeededStreakHistory`,
-    /// which are one-time flags. Restoring them would be wrong or pointless: the starter-template
-    /// seeding has already run by the time anyone restores, the note is harmless to see again, and
-    /// the streak re-seed merges. Also not carried: the Blockey calendar's identifier, which is
-    /// specific to the device's calendar store.
+    /// `hasSeededStarterTemplates` and `hasSeenStarterTemplatesNote`, which are one-time flags.
+    /// Restoring them would be wrong or pointless: the starter-template seeding has already run by
+    /// the time anyone restores, and the note is harmless to see again. Also not carried: the
+    /// Blockey calendar's identifier, which is specific to the device's calendar store.
     struct Settings: Codable, Equatable {
         var dayStartMinute: Int?
         var dayEndMinute: Int?
@@ -130,9 +127,6 @@ struct BlockeyBackup: Codable {
 
         let assignments = try context.fetch(FetchDescriptor<TemplateAssignment>())
         backup.assignments = assignments.map { Assignment(weekday: $0.weekday, templateID: $0.templateID) }
-
-        let activity = try context.fetch(FetchDescriptor<ActivityDay>())
-        backup.activityDays = activity.map(\.key).sorted()
 
         let definitions = try context.fetch(FetchDescriptor<CategoryDefinition>())
         backup.categories = definitions.sorted { ($0.sortIndex, $0.slug) < ($1.sortIndex, $1.slug) }.map {
@@ -231,7 +225,7 @@ struct BlockeyBackup: Codable {
 
     // MARK: Restore
 
-    /// Replaces everything currently stored, except streak days, which are merged.
+    /// Replaces everything currently stored (tasks, templates, assignments).
     ///
     /// Replace rather than merge, deliberately: merging would silently
     /// duplicate every template on a second import, and "restore my backup"
@@ -276,15 +270,6 @@ struct BlockeyBackup: Codable {
 
         for assignment in assignments {
             context.insert(TemplateAssignment(weekday: assignment.weekday, templateID: assignment.templateID))
-        }
-
-        // Merge, never replace, and ignore a key that is not a real day. Unlike everything above,
-        // streak days are not "the state in the file": losing one to an older backup is a loss.
-        let existingDays = Set(try context.fetch(FetchDescriptor<ActivityDay>()).map(\.key))
-        // The parsed day's canonical key is stored, never the raw string.
-        let incoming = Set((activityDays ?? []).compactMap { CivilDay(key: $0)?.key })
-        for key in incoming where !existingDays.contains(key) {
-            context.insert(ActivityDay(key: key, recordedAt: exportedAt))
         }
 
         let existing = Dictionary(

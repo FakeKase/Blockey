@@ -46,7 +46,6 @@ struct TodayView: View {
     @State private var planDraft: StampPreview?
     @State private var now = Date()
     /// Nil until first computed, so the first load is never announced (issue #7).
-    @State private var streak: StreakSummary?
     @State private var isConfirmingClear = false
     /// The New block sheet, when it is up. Its own item rather than a case of `Sheet`, which has
     /// no payload to carry the start time. Never set while `sheet` or `selectedBlock` is: two
@@ -434,15 +433,12 @@ struct TodayView: View {
             if DemoScenario.overrideNow != nil { return }
             #endif
             now = tick
-            refreshStreak()
         }
     }
 
     // MARK: Header
 
-    /// The day's name. The streak used to sit beside it; the owner moved it to the top left of the
-    /// navigation bar, directly under the status bar clock (see `toolbarContent`), so this line
-    /// is only the title again.
+    /// The day's name.
     private var titleLine: some View {
         let day = isToday ? "Today" : selectedDate.formatted(.dateTime.weekday(.wide))
         return Text(day)
@@ -452,41 +448,6 @@ struct TodayView: View {
             .accessibilityLabel(day)
             .accessibilityValue(TimelineSpeech.spokenSummary(summaryLine))
             .accessibilityAddTraits(.isHeader)
-    }
-
-    /// Not a button. Colour is never the only signal: the symbol and the words differ by state.
-    private func streakLabel(_ badge: StreakCopy.Badge) -> some View {
-        let isActive: Bool = { if case .active = badge { return true } else { return false } }()
-        return Label {
-            Text(badge.text)
-                .foregroundStyle((isActive ? ColorRole.inkPrimary : .inkSecondary).color)
-        } icon: {
-            // Ink, not orange (owner question A1): chrome stays ink, and filled versus outline
-            // plus the words already carry active versus at risk.
-            Image(systemName: isActive ? "flame.fill" : "flame")
-                .foregroundStyle((isActive ? ColorRole.inkPrimary : .inkSecondary).color)
-        }
-        .typeRole(.label)
-        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-        .fixedSize(horizontal: false, vertical: true)
-        .contentTransition(.opacity)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(badge.accessibility)
-    }
-
-    /// Recomputed wherever it can change: reload (every add path calls it), and the day tick.
-    private func refreshStreak() {
-        let old = streak
-        let new = StreakStore(context: context, calendar: calendar).summary(now: now)
-        guard new != old else { return }
-        if reduceMotion {
-            streak = new
-        } else {
-            withAnimation(.easeInOut(duration: 0.25)) { streak = new }
-        }
-        if voiceOverRunning, StreakCopy.shouldAnnounce(from: old, to: new) {
-            AccessibilityNotification.Announcement(StreakCopy.incrementAnnouncement(new.current)).post()
-        }
     }
 
     private var dayHeader: some View {
@@ -566,8 +527,8 @@ struct TodayView: View {
                 .typeRole(.supporting)
                 .lineLimit(nil)
                 .accessibilityHidden(true)
-                // Without this the stack clamps the text before it wraps, as the streak and the
-                // banner already guard against.
+                // Without this the stack clamps the text before it wraps, as the banner
+                // already guards against.
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, Spacing.pageMargin)
             if !isToday {
@@ -982,25 +943,6 @@ struct TodayView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        // Top left, directly under the status bar clock. Today only, and only when there is a
-        // streak to show (`StreakCopy.badge` is nil for none or broken). Not a button, so it
-        // takes no tap target from the bar.
-        // The condition sits outside the item so a day with no streak adds no item at all, not an
-        // empty glass capsule (only a device can confirm the capsule is gone).
-        if isToday, let badge = streak.flatMap(StreakCopy.badge(for:)) {
-            ToolbarItem(placement: .topBarLeading) {
-                // A navigation bar shows a Label as its icon only. The words carry the state
-                // (colour is never the only signal), so ask for both.
-                streakLabel(badge).labelStyle(.titleAndIcon)
-                    // The bar sizes a leading item for an icon and truncates the words to an
-                    // ellipsis; let it take the width the text needs. At accessibility sizes
-                    // shrink instead, so a long label cannot push the trailing buttons off.
-                    .fixedSize(horizontal: true, vertical: true)
-                    .minimumScaleFactor(typeSize.isAccessibilitySize ? 0.6 : 1)
-                    // Capped with the header (tokens section 1, open question A3).
-                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-            }
-        }
         // Beside More, in the slot the old `+` left. In the bar and not in a menu, so the count
         // is always visible and "never opened it" can be judged by the badge alone.
         ToolbarItem(placement: .topBarTrailing) {
@@ -1060,17 +1002,8 @@ struct TodayView: View {
     }
 
     private func reload() {
-        seedStreakIfNeeded()
         contents = calendars.contents(for: selectedDate, ignoring: hiddenCalendarIDs, calendar: calendar)
         availability = calendars.availability(ignoring: hiddenCalendarIDs)
-        refreshStreak()
-    }
-
-    /// One-time, flag-guarded: counts the days Blockey events were already created on (issue #7).
-    /// Cheap after the first success. Retried while calendar access is not granted yet.
-    private func seedStreakIfNeeded() {
-        StreakStore(context: context, calendar: calendar)
-            .seedIfNeeded(now: .now) { calendars.blockCreationDates(since: $0, calendar: calendar) }
     }
 
     private func disarm() {
