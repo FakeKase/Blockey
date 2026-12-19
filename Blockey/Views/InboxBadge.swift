@@ -23,10 +23,10 @@ enum InboxBadge {
 
     static func accessibilityLabel(count: Int) -> String {
         switch count {
-        case ...0: "Inbox, empty"
-        case 1: "Inbox, 1 task"
-        case 2...cap: "Inbox, \(count) tasks"
-        default: "Inbox, more than \(cap) tasks"
+        case ...0: "To do, empty"
+        case 1: "To do, 1 task"
+        case 2...cap: "To do, \(count) tasks"
+        default: "To do, more than \(cap) tasks"
         }
     }
 }

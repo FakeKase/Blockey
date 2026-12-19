@@ -106,7 +106,7 @@ struct BlockDetailSheet: View {
                         onReturnToInbox()
                         dismiss()
                     } label: {
-                        Label("Return to inbox", systemImage: "tray.and.arrow.down")
+                        Label("Return to To do", systemImage: "tray.and.arrow.down")
                     }
                     Button(role: .destructive) {
                         onDelete()

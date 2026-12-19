@@ -144,7 +144,7 @@ struct PlanSheet: View {
                 Section {
                     ForEach(inboxRows) { row in planRow(row) }
                 } header: {
-                    Text("Goes to your inbox").sectionHeader().accessibilityAddTraits(.isHeader)
+                    Text("Goes to To do").sectionHeader().accessibilityAddTraits(.isHeader)
                 }
             }
             if shown.droppedCount > 0 {

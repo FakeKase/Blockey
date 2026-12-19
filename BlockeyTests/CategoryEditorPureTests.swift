@@ -117,13 +117,13 @@ struct CategoryEditorPureTests {
 
     @Test func usageSentenceForEveryCountShape() {
         #expect(CategoryUsage.sentence(tasks: 0, rows: 0) == nil)
-        #expect(CategoryUsage.sentence(tasks: 3, rows: 2) == "3 inbox tasks and 2 template rows use this category.")
-        #expect(CategoryUsage.sentence(tasks: 3, rows: 0) == "3 inbox tasks use this category.")
-        #expect(CategoryUsage.sentence(tasks: 1, rows: 0) == "1 inbox task uses this category.")
+        #expect(CategoryUsage.sentence(tasks: 3, rows: 2) == "3 To do tasks and 2 template rows use this category.")
+        #expect(CategoryUsage.sentence(tasks: 3, rows: 0) == "3 To do tasks use this category.")
+        #expect(CategoryUsage.sentence(tasks: 1, rows: 0) == "1 To do task uses this category.")
         #expect(CategoryUsage.sentence(tasks: 0, rows: 2) == "2 template rows use this category.")
         #expect(CategoryUsage.sentence(tasks: 0, rows: 1) == "1 template row uses this category.")
-        #expect(CategoryUsage.sentence(tasks: 1, rows: 1) == "1 inbox task and 1 template row use this category.")
-        #expect(CategoryUsage.sentence(tasks: 1, rows: 4) == "1 inbox task and 4 template rows use this category.")
+        #expect(CategoryUsage.sentence(tasks: 1, rows: 1) == "1 To do task and 1 template row use this category.")
+        #expect(CategoryUsage.sentence(tasks: 1, rows: 4) == "1 To do task and 4 template rows use this category.")
     }
 
     @Test func moveButtonTitleIsSingularAgnosticAsSpecified() {

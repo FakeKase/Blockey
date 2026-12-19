@@ -76,7 +76,7 @@ struct PlanBanner: Identifiable, Equatable {
     var undoHint: String {
         guard let undo else { return "" }
         if undo.cleared != nil { return "Brings back the blocks you started over" }
-        if !undo.placements.isEmpty { return "Puts the tasks back in your inbox" }
+        if !undo.placements.isEmpty { return "Puts the tasks back in To do" }
         return "Reverses what was just added"
     }
 }
@@ -192,7 +192,7 @@ struct PlanBannerView: View {
             Button(action: bodyTap == .action ? onAction : onDismiss) { messageRow }
                 .buttonStyle(.plain)
                 .accessibilityLabel(messageLabel)
-                .accessibilityHint(bodyTap == .action ? "Opens your inbox" : "Dismisses this message")
+                .accessibilityHint(bodyTap == .action ? "Opens To do" : "Dismisses this message")
         case .nothing:
             // Not a Button: a dead control that VoiceOver announces as tappable would be a bug.
             // The screen reader still gets the whole sentence, and Undo is its own element.

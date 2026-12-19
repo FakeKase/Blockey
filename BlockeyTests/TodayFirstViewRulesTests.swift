@@ -11,35 +11,35 @@ struct InboxBadgeTests {
     func empty() {
         #expect(InboxBadge.symbol(count: 0) == "tray")
         #expect(InboxBadge.countText(0) == nil)
-        #expect(InboxBadge.accessibilityLabel(count: 0) == "Inbox, empty")
+        #expect(InboxBadge.accessibilityLabel(count: 0) == "To do, empty")
     }
 
     @Test("One task is singular, not '1 tasks'")
     func one() {
         #expect(InboxBadge.symbol(count: 1) == "tray.full")
         #expect(InboxBadge.countText(1) == "1")
-        #expect(InboxBadge.accessibilityLabel(count: 1) == "Inbox, 1 task")
+        #expect(InboxBadge.accessibilityLabel(count: 1) == "To do, 1 task")
     }
 
     @Test("Several tasks are plural")
     func several() {
         #expect(InboxBadge.countText(4) == "4")
-        #expect(InboxBadge.accessibilityLabel(count: 4) == "Inbox, 4 tasks")
+        #expect(InboxBadge.accessibilityLabel(count: 4) == "To do, 4 tasks")
     }
 
     @Test("The cap: 99 is shown as is, 100 reads 99+")
     func cap() {
         #expect(InboxBadge.countText(99) == "99")
-        #expect(InboxBadge.accessibilityLabel(count: 99) == "Inbox, 99 tasks")
+        #expect(InboxBadge.accessibilityLabel(count: 99) == "To do, 99 tasks")
         #expect(InboxBadge.countText(100) == "99+")
-        #expect(InboxBadge.accessibilityLabel(count: 100) == "Inbox, more than 99 tasks")
+        #expect(InboxBadge.accessibilityLabel(count: 100) == "To do, more than 99 tasks")
         #expect(InboxBadge.countText(5000) == "99+")
     }
 
     @Test("A negative count is treated as empty")
     func negative() {
         #expect(InboxBadge.countText(-3) == nil)
-        #expect(InboxBadge.accessibilityLabel(count: -3) == "Inbox, empty")
+        #expect(InboxBadge.accessibilityLabel(count: -3) == "To do, empty")
     }
 }
 

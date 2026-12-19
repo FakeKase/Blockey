@@ -143,11 +143,11 @@ struct ClearResult: Equatable {
         case (0, 0):
             return PlanMessage(text: "Day cleared")
         case (let back, 0):
-            return PlanMessage(text: "Day cleared \u{00B7} \(back) back in the inbox")
+            return PlanMessage(text: "Day cleared \u{00B7} \(back) back in To do")
         case (0, let gone):
             return PlanMessage(text: "Day cleared \u{00B7} \(gone) could not be returned", isWarning: true)
         case (let back, let gone):
-            return PlanMessage(text: "Day cleared \u{00B7} \(back) back in the inbox, \(gone) lost", isWarning: true)
+            return PlanMessage(text: "Day cleared \u{00B7} \(back) back in To do, \(gone) lost", isWarning: true)
         }
     }
 }
@@ -195,13 +195,13 @@ struct StampResult: Equatable {
 
         var sentences = [blocks + "."]
         if unplaced.count == 1, failures.isEmpty, let only = unplaced.first {
-            sentences.append("\u{201C}\(only.title)\u{201D} is in your inbox.")
+            sentences.append("\u{201C}\(only.title)\u{201D} is in To do.")
         } else if unplaced.count >= 1 {
-            sentences.append("\(unplaced.count) didn\u{2019}t fit and \(unplaced.count == 1 ? "is" : "are") in your inbox.")
+            sentences.append("\(unplaced.count) didn\u{2019}t fit and \(unplaced.count == 1 ? "is" : "are") in To do.")
         }
         if !failures.isEmpty {
             let n = failures.count
-            sentences.append("\(n) could not be saved and \(n == 1 ? "is" : "are") back in your inbox.")
+            sentences.append("\(n) could not be saved and \(n == 1 ? "is" : "are") back in To do.")
         }
         // Carried in from the clear, which the stamp banner would otherwise overwrite.
         if lost > 0 {
@@ -382,20 +382,20 @@ struct UndoOutcome: Equatable {
         }
         if blocksRecreated > 0 { parts.append("Restored \(plural(blocksRecreated, "block"))") }
         let backCleanly = tasksReinserted - tasksReinsertedBlockUnaccountedFor
-        if backCleanly > 0 { parts.append("\(plural(backCleanly, "task")) back in the inbox") }
+        if backCleanly > 0 { parts.append("\(plural(backCleanly, "task")) back in To do") }
         if tasksReinsertedBlockUnaccountedFor > 0 {
             let n = tasksReinsertedBlockUnaccountedFor
-            parts.append("\(plural(n, "task")) \(n == 1 ? "is" : "are") back in your inbox, \(n == 1 ? "its block" : "their blocks") may still be on your calendar")
+            parts.append("\(plural(n, "task")) \(n == 1 ? "is" : "are") back in To do, \(n == 1 ? "its block" : "their blocks") may still be on your calendar")
         }
         if tasksKeptBecauseBlockSurvived > 0 {
             let n = tasksKeptBecauseBlockSurvived
             parts.append("\(plural(n, "task")) not returned, \(n == 1 ? "its block is" : "their blocks are") still on your calendar")
         }
         if notRestoredTaskPlaced > 0 {
-            parts.append("\(notRestoredTaskPlaced) \(notRestoredTaskPlaced == 1 ? "block" : "blocks") not restored, \(notRestoredTaskPlaced == 1 ? "its task is" : "their tasks are") no longer in the inbox")
+            parts.append("\(notRestoredTaskPlaced) \(notRestoredTaskPlaced == 1 ? "block" : "blocks") not restored, \(notRestoredTaskPlaced == 1 ? "its task is" : "their tasks are") no longer in To do")
         }
         if !notRestoredFixedConflict.isEmpty {
-            parts.append("\(notRestoredFixedConflict.count) \(notRestoredFixedConflict.count == 1 ? "block" : "blocks") not restored, a meeting is there now, kept in the inbox")
+            parts.append("\(notRestoredFixedConflict.count) \(notRestoredFixedConflict.count == 1 ? "block" : "blocks") not restored, a meeting is there now, kept in To do")
         }
         let isWarning = blocksMissing > 0 || blocksLeftAlone > 0 || tasksKeptBecauseBlockSurvived > 0
             || tasksReinsertedBlockUnaccountedFor > 0
@@ -420,7 +420,7 @@ struct ReturnResult: Equatable {
     let removed: Block
     let insertedTaskID: UUID
 
-    var message: PlanMessage { PlanMessage(text: "Returned to inbox") }
+    var message: PlanMessage { PlanMessage(text: "Returned to To do") }
 }
 
 /// Stamp, fill, clear, place and return-to-inbox, lifted out of `TodayView` so they can be

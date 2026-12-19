@@ -173,7 +173,7 @@ struct TemplateEditor: View {
             Section {
                 EmptyView()
             } footer: {
-                Text("When you add this template to a day, anything that clashes with a meeting moves to the next free slot. If nothing fits, it goes to your inbox instead of being dropped.").sectionFooter()
+                Text("When you add this template to a day, anything that clashes with a meeting moves to the next free slot. If nothing fits, it goes to To do instead of being dropped.").sectionFooter()
             }
         }
         .navigationTitle(template.name.isEmpty ? "Template" : template.name)

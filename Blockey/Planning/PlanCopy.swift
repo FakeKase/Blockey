@@ -16,8 +16,8 @@ enum PlanCopy {
     /// to a task, so it cannot be put back in the inbox.
     static func untaggedLoss(count: Int) -> String {
         count == 1
-            ? "One block has lost its Blockey tag, so it cannot be returned to the inbox. It will be deleted for good."
-            : "\(count) blocks have lost their Blockey tag, so they cannot be returned to the inbox. They will be deleted for good."
+            ? "One block has lost its Blockey tag, so it cannot be returned to To do. It will be deleted for good."
+            : "\(count) blocks have lost their Blockey tag, so they cannot be returned to To do. They will be deleted for good."
     }
 
     /// "3 blocks · 1 moved to fit · 1 to your inbox"
@@ -25,7 +25,7 @@ enum PlanCopy {
         var parts = [plural(preview.confirmCount, "block")]
         let moved = preview.rows.filter { if case .moved = $0.kind { return true } else { return false } }.count
         if moved > 0 { parts.append("\(moved) moved to fit") }
-        if preview.inboxCount > 0 { parts.append("\(preview.inboxCount) to your inbox") }
+        if preview.inboxCount > 0 { parts.append("\(preview.inboxCount) to To do") }
         return parts.joined(separator: " \u{00B7} ")
     }
 
@@ -45,7 +45,7 @@ enum PlanCopy {
     static func startOverWarnings(deleting: Int, untagged: Int, kept: Int, dayPhrase: String) -> [String] {
         var lines = [
             "Deletes \(plural(deleting, "block")) \(on(dayPhrase)), including any you placed by hand. "
-                + "Blocks that came from your inbox go back to your inbox. Your meetings are not touched."
+                + "Blocks that came from To do go back to To do. Your meetings are not touched."
         ]
         if untagged > 0 { lines.append(untaggedLoss(count: untagged)) }
         if kept > 0 {

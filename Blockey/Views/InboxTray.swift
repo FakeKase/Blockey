@@ -50,7 +50,7 @@ struct InboxTray: View {
                 draft.moveOffArchivedDefault(in: catalog)
                 loadSuggestionSources()
             }
-            .navigationTitle("Inbox")
+            .navigationTitle("To do")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -105,7 +105,7 @@ struct InboxTray: View {
             titleFocus: $titleFocused,
             placeholder: "What needs a slot?",
             onSubmit: addTask,
-            submitButtonLabel: "Add to inbox",
+            submitButtonLabel: "Add to To do",
             isCompact: isCompact
         )
         .padding(.horizontal, Spacing.pageMargin)
@@ -164,9 +164,9 @@ struct InboxTray: View {
     private var emptyState: some View {
         VStack(spacing: Spacing.xs) {
             EmojiIllustration(emoji: "\u{1F4E5}", symbolName: "tray")
-            Text("Inbox is empty")
+            Text("Nothing to do yet")
                 .typeRole(.screenTitle)
-            Text("Things that did not fit your day wait here. Type one above to save it for later.")
+            Text("Add something, then tap a free slot to give it a time.")
                 .typeRole(.supporting)
                 .multilineTextAlignment(.center)
         }

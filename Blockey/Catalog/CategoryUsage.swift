@@ -9,10 +9,10 @@ enum CategoryUsage {
         let t = Swift.max(0, tasks), r = Swift.max(0, rows)
         switch (t, r) {
         case (0, 0): return nil
-        case (_, 0): return "\(t) inbox \(t == 1 ? "task uses" : "tasks use") this category."
+        case (_, 0): return "\(t) To do \(t == 1 ? "task uses" : "tasks use") this category."
         case (0, _): return "\(r) template \(r == 1 ? "row uses" : "rows use") this category."
         default:
-            return "\(t) inbox \(t == 1 ? "task" : "tasks") and \(r) template \(r == 1 ? "row" : "rows") use this category."
+            return "\(t) To do \(t == 1 ? "task" : "tasks") and \(r) template \(r == 1 ? "row" : "rows") use this category."
         }
     }
 

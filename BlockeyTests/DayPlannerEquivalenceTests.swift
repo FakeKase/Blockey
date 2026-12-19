@@ -81,7 +81,7 @@ struct DayPlannerEquivalenceTests {
         let message = result.message(day: "today")
         #expect(message.isWarning)
         #expect(message.text.hasSuffix("1 block could not be returned and was deleted."))
-        #expect(message.text.contains("1 could not be saved and is back in your inbox."))
+        #expect(message.text.contains("1 could not be saved and is back in To do."))
     }
 
     @Test("Replace on today applies notBefore, so the stamp never lands in elapsed hours")

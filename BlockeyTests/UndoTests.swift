@@ -200,7 +200,7 @@ struct UndoTests {
         #expect(back.map(\.title) == ["One", "Two", "Three"])
         #expect(rig.writer.blocks.isEmpty)
         #expect(outcome.tasksReinserted == 3)
-        #expect(outcome.message == PlanMessage(text: "Removed 3 blocks \u{00B7} 3 tasks back in the inbox"))
+        #expect(outcome.message == PlanMessage(text: "Removed 3 blocks \u{00B7} 3 tasks back in To do"))
     }
 
     @Test("A stripped token cannot be told from a deletion, so the task comes back and says its block may remain")
@@ -218,7 +218,7 @@ struct UndoTests {
         #expect(outcome.tasksReinserted == 2)
         #expect(outcome.tasksReinsertedBlockUnaccountedFor == 1)
         #expect(outcome.message == PlanMessage(
-            text: "Removed 1 of 2 blocks \u{00B7} 1 task back in the inbox \u{00B7} 1 task is back in your inbox, its block may still be on your calendar",
+            text: "Removed 1 of 2 blocks \u{00B7} 1 task back in To do \u{00B7} 1 task is back in To do, its block may still be on your calendar",
             isWarning: true))
     }
 
@@ -512,13 +512,13 @@ struct UndoTests {
         #expect(msg { $0.blocksTargeted = 1; $0.blocksRemoved = 0 }
                 == PlanMessage(text: "Removed 0 of 1 block", isWarning: true))
         #expect(msg { $0.blocksTargeted = 2; $0.blocksRemoved = 2; $0.tasksReinserted = 1 }
-                == PlanMessage(text: "Removed 2 blocks \u{00B7} 1 task back in the inbox"))
+                == PlanMessage(text: "Removed 2 blocks \u{00B7} 1 task back in To do"))
         #expect(msg { $0.blocksTargeted = 2; $0.blocksRemoved = 1; $0.blocksLeftAlone = 1 }
                 == PlanMessage(text: "Removed 1 block \u{00B7} 1 block was changed in Calendar, so it was left",
                                isWarning: true))
         #expect(msg { $0.blocksTargeted = 2; $0.blocksRemoved = 2; $0.tasksReinserted = 2
                       $0.tasksReinsertedBlockUnaccountedFor = 2 }
-                == PlanMessage(text: "Removed 2 blocks \u{00B7} 2 tasks are back in your inbox, their blocks may still be on your calendar",
+                == PlanMessage(text: "Removed 2 blocks \u{00B7} 2 tasks are back in To do, their blocks may still be on your calendar",
                                isWarning: true))
         #expect(msg { $0.blocksTargeted = 2; $0.blocksRemoved = 2; $0.tasksKeptBecauseBlockSurvived = 2 }
                 == PlanMessage(text: "Removed 2 blocks \u{00B7} 2 tasks not returned, their blocks are still on your calendar",
@@ -526,11 +526,11 @@ struct UndoTests {
         #expect(msg { $0.blocksTargeted = 3; $0.blocksRemoved = 3; $0.blocksRecreated = 2 }
                 == PlanMessage(text: "Removed 3 blocks \u{00B7} Restored 2 blocks"))
         #expect(msg { $0.blocksRecreated = 1; $0.notRestoredTaskPlaced = 1 }
-                == PlanMessage(text: "Restored 1 block \u{00B7} 1 block not restored, its task is no longer in the inbox",
+                == PlanMessage(text: "Restored 1 block \u{00B7} 1 block not restored, its task is no longer in To do",
                                isWarning: true))
         let blocked = Block(title: "X", range: TimeRange(start: .now, duration: 60), kind: .block(nil))
         #expect(msg { $0.notRestoredFixedConflict = [blocked, blocked] }
-                == PlanMessage(text: "2 blocks not restored, a meeting is there now, kept in the inbox", isWarning: true))
+                == PlanMessage(text: "2 blocks not restored, a meeting is there now, kept in To do", isWarning: true))
         #expect(msg { $0.alreadyUndone = true } == PlanMessage(text: "Already undone"))
         #expect(msg { _ in } == PlanMessage(text: "Nothing to undo"))
     }

@@ -136,7 +136,7 @@ struct TodayView: View {
     }
 
     private var clearWarning: String {
-        let promise = "Anything you placed from the inbox goes back to the inbox."
+        let promise = "Anything you placed from To do goes back to To do."
         guard untaggedBlocks > 0 else { return promise }
         return promise + " " + PlanCopy.untaggedLoss(count: untaggedBlocks)
     }
@@ -392,7 +392,7 @@ struct TodayView: View {
                 // A failure that offers Undo, shown without having to make one happen.
                 let record = UndoRecord(inputs: planInputs, created: [], insertedTaskIDs: [UUID()])
                 withAnimation {
-                    banner = PlanBanner(text: "Added 2 blocks. 1 could not be saved and is back in your inbox.",
+                    banner = PlanBanner(text: "Added 2 blocks. 1 could not be saved and is back in To do.",
                                         isWarning: true, undo: record)
                 }
                 if DemoScenario.dismissesStickyBanner {

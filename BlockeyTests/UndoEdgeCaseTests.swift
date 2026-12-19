@@ -147,7 +147,7 @@ struct UndoEdgeCaseTests {
         #expect(dentist.categoryRaw == "u-\u{0E07}\u{0E32}\u{0E19}")
         #expect(dentist.sortIndex == (tasks.map(\.sortIndex).min() ?? 0))
         #expect(dentist.sortIndex < existing.sortIndex)
-        #expect(outcome.message.text.contains("kept in the inbox"))
+        #expect(outcome.message.text.contains("kept in To do"))
         // The record is spent; nothing is lost by that now.
         #expect(try rig.planner.undo(result.undo).alreadyUndone)
     }

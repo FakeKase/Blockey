@@ -38,7 +38,7 @@ struct PlanCopyTests {
         // A meeting at 9 moves the 9:00 row; the second row cannot fit anywhere.
         let meeting = TimeRange(start: day.addingTimeInterval(9 * 3600), end: day.addingTimeInterval(10 * 3600))
         let p = preview(rows: [("A", 9 * 60, 60), ("B", 12 * 60, 60), ("C", 8 * 60, 20 * 60)], busy: [meeting])
-        #expect(PlanCopy.countLine(for: p) == "2 blocks \u{00B7} 1 moved to fit \u{00B7} 1 to your inbox")
+        #expect(PlanCopy.countLine(for: p) == "2 blocks \u{00B7} 1 moved to fit \u{00B7} 1 to To do")
         let plain = preview(rows: [("A", 9 * 60, 60)])
         #expect(PlanCopy.countLine(for: plain) == "1 block")
     }
@@ -46,12 +46,12 @@ struct PlanCopyTests {
     @Test("Start over warnings include the untagged and kept sentences only when they apply")
     func startOverWarnings() {
         let base = PlanCopy.startOverWarnings(deleting: 3, untagged: 0, kept: 0, dayPhrase: "Monday")
-        #expect(base == ["Deletes 3 blocks on Monday, including any you placed by hand. Blocks that came from your inbox go back to your inbox. Your meetings are not touched."])
+        #expect(base == ["Deletes 3 blocks on Monday, including any you placed by hand. Blocks that came from To do go back to To do. Your meetings are not touched."])
         let today = PlanCopy.startOverWarnings(deleting: 1, untagged: 0, kept: 0, dayPhrase: "today")
         #expect(today[0].hasPrefix("Deletes 1 block today, including"))
         let full = PlanCopy.startOverWarnings(deleting: 3, untagged: 1, kept: 2, dayPhrase: "Monday")
         #expect(full.count == 3)
-        #expect(full[1] == "One block has lost its Blockey tag, so it cannot be returned to the inbox. It will be deleted for good.")
+        #expect(full[1] == "One block has lost its Blockey tag, so it cannot be returned to To do. It will be deleted for good.")
         #expect(full[2] == "2 repeating or multi-day blocks stay where they are.")
         #expect(PlanCopy.startOverWarnings(deleting: 1, untagged: 0, kept: 1, dayPhrase: "Monday")[1]
                 == "1 repeating or multi-day block stays where it is.")
@@ -60,7 +60,7 @@ struct PlanCopyTests {
     @Test("The untagged-loss sentence has a plural form")
     func untaggedPlural() {
         #expect(PlanCopy.untaggedLoss(count: 2)
-                == "2 blocks have lost their Blockey tag, so they cannot be returned to the inbox. They will be deleted for good.")
+                == "2 blocks have lost their Blockey tag, so they cannot be returned to To do. They will be deleted for good.")
     }
 
     @Test("Inbox and Place-all copy, with the template-name fallback")

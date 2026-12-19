@@ -124,7 +124,7 @@ struct DayPlannerTests {
         #expect(dropped.map(\.estimatedMinutes) == [30, 60])
         #expect(Set(result.insertedTaskIDs) == Set(dropped.map(\.id)))
         #expect(result.message(day: "today") == PlanMessage(
-            text: "No blocks added. 2 didn\u{2019}t fit and are in your inbox.", isWarning: true))
+            text: "No blocks added. 2 didn\u{2019}t fit and are in To do.", isWarning: true))
         #expect(dropped.allSatisfy { $0.droppedFromTemplateName == "Test" })
     }
 
@@ -142,7 +142,7 @@ struct DayPlannerTests {
         #expect(tasks[0].droppedFromTemplate)
         #expect(tasks[0].categoryRaw == "deep")
         #expect(result.message(day: "today") == PlanMessage(
-            text: "Added 1 block. 1 could not be saved and is back in your inbox.",
+            text: "Added 1 block. 1 could not be saved and is back in To do.",
             isWarning: true))
     }
 
@@ -267,7 +267,7 @@ struct DayPlannerTests {
 
         rig.writer.seedBlock("A", range(9, 10), source: UUID())
         #expect(try rig.planner.clear(inputs: inputs(), openTasks: []).message
-                == PlanMessage(text: "Day cleared \u{00B7} 1 back in the inbox"))
+                == PlanMessage(text: "Day cleared \u{00B7} 1 back in To do"))
 
         rig.writer.seedBlock("B", range(9, 10), tokenless: true)
         #expect(try rig.planner.clear(inputs: inputs(), openTasks: []).message
@@ -276,7 +276,7 @@ struct DayPlannerTests {
         rig.writer.seedBlock("C", range(9, 10), source: UUID())
         rig.writer.seedBlock("D", range(10, 11), tokenless: true)
         #expect(try rig.planner.clear(inputs: inputs(), openTasks: []).message
-                == PlanMessage(text: "Day cleared \u{00B7} 1 back in the inbox, 1 lost", isWarning: true))
+                == PlanMessage(text: "Day cleared \u{00B7} 1 back in To do, 1 lost", isWarning: true))
     }
 
     @Test("Clear inserts returned tasks above the existing inbox, descending")
@@ -418,7 +418,7 @@ struct DayPlannerTests {
         #expect(tasks[0].estimatedMinutes == 45)
         #expect(tasks[0].categoryRaw == "telepathy")
         #expect(result.insertedTaskID == tasks[0].id)
-        #expect(result.message == PlanMessage(text: "Returned to inbox"))
+        #expect(result.message == PlanMessage(text: "Returned to To do"))
     }
 
     @Test("A tokenless block returns with the fallback slug")
@@ -510,17 +510,17 @@ struct StampMessageTests {
     func missMessages() throws {
         let (all, _) = try result(rows: [("Lunch", 12 * 60, 30)], busyAllDay: true)
         #expect(all.message(day: "today") == PlanMessage(
-            text: "No blocks added. \u{201C}Lunch\u{201D} is in your inbox.", isWarning: true))
+            text: "No blocks added. \u{201C}Lunch\u{201D} is in To do.", isWarning: true))
         let (many, _) = try result(rows: [("A", 9 * 60, 30), ("B", 10 * 60, 30), ("C", 11 * 60, 30)],
                                    busyAllDay: true)
-        #expect(many.message(day: "today").text == "No blocks added. 3 didn\u{2019}t fit and are in your inbox.")
+        #expect(many.message(day: "today").text == "No blocks added. 3 didn\u{2019}t fit and are in To do.")
     }
 
     @Test("Save failures are reported separately from rows that did not fit")
     func failureMessage() throws {
         let (r, _) = try result(rows: [("A", 9 * 60, 30), ("B", 10 * 60, 30)], failCreate: [0, 1])
         #expect(r.message(day: "today").text
-                == "No blocks added. 2 could not be saved and are back in your inbox.")
+                == "No blocks added. 2 could not be saved and are back in To do.")
         #expect(r.message(day: "today").isWarning)
     }
 
